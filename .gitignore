@@ -1,0 +1,10 @@
+# build output
+build/
+build-win/
+output/
+tools/
+# macOS / Windows junk
+.DS_Store
+Thumbs.db
+# release zips made by the publish script
+Glimt-*.zip

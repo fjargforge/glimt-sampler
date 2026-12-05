@@ -1,0 +1,49 @@
+# Builds the Windows VST3 on GitHub's servers.
+# - on every new tag like v1.0.0: the zip is attached to that release
+# - by hand (Actions -> Build -> Run workflow): the zip is kept as a download on the run's page
+name: Build
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # JUCE is downloaded once and kept between runs
+      - uses: actions/cache@v4
+        with:
+          path: build-win/_deps/juce-src
+          key: juce-8.0.4-windows
+
+      - name: Configure
+        run: cmake -B build-win -A x64
+
+      - name: Build
+        run: cmake --build build-win --config Release --parallel
+
+      - name: Zip
+        shell: pwsh
+        run: |
+          $ref = "${{ github.ref_name }}"
+          $ver = if ($ref.StartsWith('v')) { $ref.Substring(1) } else { 'dev' }
+          Compress-Archive -Path build-win/Glimt_artefacts/Release/VST3/Glimt.vst3 -DestinationPath "Glimt-$ver-Windows.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Glimt-Windows
+          path: Glimt-*-Windows.zip
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Glimt-*-Windows.zip
+          body_path: RELEASE_NOTES.md

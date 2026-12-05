@@ -1,0 +1,12 @@
+Fonts built into Glimt (downloaded at build time from https://github.com/google/fonts)
+
+VT323 - Copyright 2011, The VT323 Project Authors (Peter Hull). SIL Open Font License 1.1
+Barlow Condensed - Copyright 2017 The Barlow Project Authors (Jeremy Tribby). SIL Open Font License 1.1
+
+The license text: https://openfontlicense.org
+
+Textures:
+wood_l.jpg, wood_r.jpg - dark wood grain, photo by The Cleveland Museum of Art on Unsplash,
+    https://unsplash.com/photos/dark-brown-wood-grain-texture-AD8nr59mr5c (Public Domain / Unsplash License)
+metal.jpg (dark metal), keys.jpg (rust), plate.jpg and badge.jpg (grey metal, tinted) -
+    photos by resourceboy on Pexels, https://www.pexels.com/@resourceboy/ (Pexels License, https://www.pexels.com/license/)

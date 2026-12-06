@@ -8,7 +8,7 @@ Drop a sound in, play it across the keyboard, loop it with a smooth crossfade or
 
 ## What it does
 
-- **Four slots, A to D.** Each one has its own sample and all of its own settings, and they play together. Give each slot a key range and a velocity range to split the keyboard (A on the bass, B on top) or to add a layer that comes in only when you hit harder.
+- **Four slots, A to D.** Each key has **M** (mute) and **S** (solo), and its letter lights up while the slot sounds. Each one has its own sample and all of its own settings, and they play together. Give each slot a key range and a velocity range to split the keyboard (A on the bass, B on top) or to add a layer that comes in only when you hit harder.
 - **Root note found automatically** when a sample is loaded (Root + Cents). Adjust with Tune and Fine, or press DETECT to find it again. TONE plays a reference tone at the note you hold, so you can tune by ear.
 - **Loop** with a crossfade (X-fade) or ping-pong, plus **Reverse**. Start, End and the loop points are dragged on the wave and can snap to zero crossings.
 - **Scan**, a granular mode. An LFO moves the spot where grains are taken back and forth around a point P, and the pitch still follows the keys. With **Intro** the sample first plays normally, then slows down and freezes into grains at P.
@@ -24,8 +24,9 @@ Drop a sound in, play it across the keyboard, loop it with a smooth crossfade or
 |---|---|
 | Values | Drag up/down, **Shift** for fine steps, mouse wheel, **double-click** to type, **Alt-click** to reset |
 | Wave | Drag **S / E** (bottom) for start and end, **L** (top) for the loop, **P** (top, Scan) for the scan centre. Hold **Shift** to drag without snapping |
-| Slot keys | Click to open the slot, **M** to mute it. **Right-click** for *Open a sound… / Remove sample / Copy settings / Paste settings* |
-| Any value, right-click | *Modulate with…*, remove a route, *MIDI Learn / Forget MIDI* |
+| Slot keys | Click to open the slot, **M** to mute it, **S** to hear it alone (click S again to hear all; solo isn't saved). **Right-click** for *Open a sound… / Remove sample / Copy settings / Paste settings* |
+| Any value, right-click | *Copy value / Paste value*, *Modulate with…*, remove a route, *MIDI Learn / Forget MIDI* |
+| Copy / paste a value | Hover over it and press **Cmd+C / Cmd+V** (Ctrl on Windows). A value pastes onto the same setting in another slot, or onto any setting with the same kind of unit (time, frequency, %…). In REAPER, turn on *Send all keyboard input to plug-in* in the FX window's **+** menu, or REAPER keeps these keys for itself. The right-click menu always works |
 | Bare panel, right-click | Window size, samples folder |
 | Typing values | `A3`, `C#2` or a note number for notes, `250 ms` or `2 s` for times, `1.5k` for frequencies |
 

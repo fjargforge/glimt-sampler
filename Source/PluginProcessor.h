@@ -138,6 +138,10 @@ public:
     void copySlotSettings (int slot);
     void pasteSlotSettings (int slot);
     bool hasCopiedSlot() const                         { return ! slotClipboard.empty(); }
+
+    // Solo: one slot heard alone (-1 = none). For listening only: not saved, not in presets or undo
+    int getSoloSlot() const noexcept                   { return soloSlot.load(); }
+    void setSoloSlot (int slot) noexcept               { soloSlot = slot; }
     // tell the host the project changed (samples, the modulation table: not parameters, so it wouldn't know)
     void markDirty()                                   { updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true)); }
 
@@ -266,7 +270,8 @@ private:
 
     std::array<Slot, numSlots> slots;
     static bool inRange (const Slot&, int note, int velocity) noexcept;
-    std::array<float, numSlots> muteGain { 1.0f, 0.0f, 0.0f, 0.0f };   // audio thread: M fades, not clicks
+    std::array<float, numSlots> muteGain { 1.0f, 1.0f, 1.0f, 1.0f };   // audio thread: M fades, not clicks
+    std::atomic<int> soloSlot { -1 };
     std::array<std::atomic<bool>, numSlots> stopRequest {};            // message thread asks: fade this slot out and stop it
     PV pRef, pRefWave, pRefLevel, pBendRange;
 

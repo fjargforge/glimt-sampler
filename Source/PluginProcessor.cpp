@@ -103,7 +103,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout GlimtProcessor::createLayout
         auto id = [slot] (const char* base) { return slotParamID (slot, base); };
         const String n = slotName (slot) + " ";
 
-        layout.add (std::make_unique<AudioParameterBool> (ParameterID { id (ParamIDs::slotOn), 1 }, n + "On", slot == 0,
+        layout.add (std::make_unique<AudioParameterBool> (ParameterID { id (ParamIDs::slotOn), 1 }, n + "On", true,   // all on: M is always the user's own choice
                     AudioParameterBoolAttributes().withStringFromValueFunction (onOffText)));
         layout.add (std::make_unique<AudioParameterFloat> (ParameterID { id (ParamIDs::pan), 1 }, n + "Pan",
                     NormalisableRange<float> (-1.0f, 1.0f, 0.01f), 0.0f,
@@ -111,6 +111,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout GlimtProcessor::createLayout
                     {
                         const int pct = roundToInt (std::abs (v) * 100.0f);
                         return pct == 0 ? String ("C") : (v < 0 ? "L" : "R") + String (pct);
+                    })
+                    .withValueFromStringFunction ([] (const String& text)
+                    {
+                        // "C", "L20", "R35", or a number from -100 (left) to 100 (right)
+                        const auto t = text.trim().toUpperCase();
+                        const float pct = t.retainCharacters ("0123456789.").getFloatValue();
+                        if (t.startsWith ("L")) return -pct / 100.0f;
+                        if (t.startsWith ("R")) return pct / 100.0f;
+                        if (t.startsWith ("C")) return 0.0f;
+                        return juce::jlimit (-1.0f, 1.0f, t.getFloatValue() / 100.0f);
                     })));
         layout.add (std::make_unique<AudioParameterChoice> (ParameterID { id (ParamIDs::keyMode), 1 }, n + "Keys",
                     StringArray { "Pitched", "Fixed" }, 0));
@@ -658,7 +668,9 @@ void GlimtProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
         for (int s = 0; s < numSlots; ++s)
         {
             params[(size_t) s] = readParams (s);
-            on[(size_t) s] = v (slots[(size_t) s].p.on) > 0.5f;
+            // S: with a slot solo, the others are quiet (a muted slot stays muted even when solo)
+            const int solo = soloSlot.load (std::memory_order_relaxed);
+            on[(size_t) s] = v (slots[(size_t) s].p.on) > 0.5f && (solo < 0 || solo == s);
 
             // M: a muted slot fades out in a few ms (notes that were playing too), then stops
             // a new preset or a removed sample: what was still sounding (release tails too) fades out the same way
@@ -1295,19 +1307,9 @@ void GlimtProcessor::applySample (int slot, const juce::File& file, bool freshPi
 bool GlimtProcessor::userLoadSample (int slot, const juce::File& file)
 {
     if (slot < 0 || slot >= numSlots || ! canRead (file)) return false;
-    const bool wasEmpty = sampleFileFor (slot) == juce::File();
     undoManager.beginNewTransaction ("Load sample");
     undoManager.perform (new SampleAction (*this, slot, sampleFileFor (slot), file, true));
-
-    // a sound put into an empty slot switches it on (B, C, D start off); a slot muted on purpose stays muted
-    if (wasEmpty)
-        if (auto* on = apvts.getParameter (slotParamID (slot, ParamIDs::slotOn)); on != nullptr && on->getValue() < 0.5f)
-        {
-            on->beginChangeGesture();
-            on->setValueNotifyingHost (1.0f);
-            on->endChangeGesture();
-        }
-    return true;
+    return true;   // a muted slot stays muted: M shows it, empty or not
 }
 
 void GlimtProcessor::userRemoveSample (int slot)

@@ -78,6 +78,67 @@ namespace theme
                      sx, sy, (int) sw, (int) sh);
     }
 
+    // A black rubber button in its socket (M, S, the arrows, undo / redo): matte grain from a photo,
+    // a soft dome of light, no shine. Pressed it sinks a pixel and goes darker.
+    inline juce::Rectangle<float> rubberCap (juce::Rectangle<float> cell, bool pressed)
+    {
+        // not taller than about its width: a squat button, not a strip
+        auto cap = cell.reduced (2.5f, 3.0f);
+        cap = cap.withSizeKeepingCentre (cap.getWidth(), juce::jmin (cap.getHeight(), cap.getWidth() * 1.2f));
+        return pressed ? cap.translated (0.0f, 1.0f) : cap;
+    }
+
+    // light: for a lit button (M, S switched on), the colour of the lamp behind the rubber
+    inline void drawRubber (juce::Graphics& g, juce::Rectangle<float> cell, bool pressed, bool over, int seed,
+                            juce::Colour light = juce::Colours::transparentBlack)
+    {
+        const float corner = 4.0f;
+        const auto rest = rubberCap (cell, false);
+
+        // the socket: a soft dark ring the button sits in
+        g.setColour (juce::Colours::black.withAlpha (0.22f));
+        g.fillRoundedRectangle (rest.expanded (2.5f, 2.0f).translated (0.0f, 1.0f), corner + 2.5f);
+        g.setColour (juce::Colours::black.withAlpha (0.40f));
+        g.fillRoundedRectangle (rest.expanded (1.2f, 1.0f).translated (0.0f, 1.0f), corner + 1.2f);
+
+        const auto r = rubberCap (cell, pressed);
+        const auto tex = image ("rubber_jpg");
+        if (tex.isValid()) drawTexture (g, tex, r, seed, corner);
+        else { g.setColour (juce::Colour (0xff302e2d)); g.fillRoundedRectangle (r, corner); }
+
+        juce::Graphics::ScopedSaveState save (g);
+        juce::Path clip;
+        clip.addRoundedRectangle (r, corner);
+        g.reduceClipRegion (clip);
+        if (pressed)
+        {
+            g.setColour (juce::Colours::black.withAlpha (0.22f));
+            g.fillRect (r);
+            juce::ColourGradient top (juce::Colours::black.withAlpha (0.45f), 0.0f, r.getY(),
+                                      juce::Colours::transparentBlack, 0.0f, r.getY() + 5.0f, false);
+            g.setGradientFill (top);
+            g.fillRect (r);
+            if (light.getAlpha() > 0)
+            {
+                // lit from behind: the rubber glows in the lamp's colour, strongest in the middle
+                juce::ColourGradient lamp (light.withAlpha (0.55f), r.getCentreX(), r.getCentreY() + 1.0f,
+                                           light.withAlpha (0.12f), r.getRight(), r.getBottom(), true);
+                g.setGradientFill (lamp);
+                g.fillRect (r);
+            }
+        }
+        else
+        {
+            juce::ColourGradient dome (juce::Colours::white.withAlpha (over ? 0.08f : 0.05f), 0.0f, r.getY(),
+                                       juce::Colours::black.withAlpha (0.42f), 0.0f, r.getBottom(), false);
+            dome.addColour (0.45, juce::Colours::transparentBlack);
+            g.setGradientFill (dome);
+            g.fillRect (r);
+            g.setColour (juce::Colours::white.withAlpha (0.07f));          // a faint rim on the edge
+            g.drawRoundedRectangle (r.reduced (0.5f), corner, 1.0f);
+        }
+    }
+
     // a walnut cheek, lacquer sheen across it and dark ends
     inline void drawCheek (juce::Graphics& g, juce::Rectangle<float> r, bool left)
     {

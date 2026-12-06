@@ -186,6 +186,57 @@ void ValueText::tickMod()
     }
 }
 
+//==============================================================================
+// Copy / paste. The clipboard holds "Glimt value", the parameter's name without the slot, and the value as text.
+// A value goes onto the same setting in any slot, or onto another setting with the same kind of unit
+// (a time onto a time, a frequency onto a frequency, % onto %...)
+namespace
+{
+    const juce::String clipTag = "Glimt value";
+
+    juce::String bareID (const juce::String& id)
+    {
+        return id.length() > 2 && id[1] == '_' ? id.substring (2) : id;
+    }
+
+    juce::String unitKind (const juce::String& text)
+    {
+        const auto t = text.trim();
+        if (t.isEmpty()) return {};
+        const auto first = juce::CharacterFunctions::toUpperCase (t[0]);
+        const auto rest = t.substring (1);
+        if ((first == 'L' || first == 'R' || first == 'C') && rest.containsOnly ("0123456789.")) return "pan";   // C, L20, R35
+        if (juce::String ("ABCDEFG").containsChar (first) && t.containsAnyOf ("0123456789")) return "note";       // C3, F#-1
+        const auto u = t.containsChar (' ') ? t.fromLastOccurrenceOf (" ", false, false) : juce::String();
+        if (u == "ms" || u == "s") return "time";
+        if (u == "Hz" || u == "kHz") return "freq";
+        return u.isEmpty() ? "number" : u;   // %, st, c, dB, oct
+    }
+}
+
+void ValueText::copyValue()
+{
+    juce::SystemClipboard::copyTextToClipboard (clipTag + "\n" + bareID (param.getParameterID()) + "\n"
+                                                + param.getCurrentValueAsText());
+}
+
+bool ValueText::canPasteValue() const
+{
+    const auto lines = juce::StringArray::fromLines (juce::SystemClipboard::getTextFromClipboard());
+    if (lines.size() < 3 || lines[0] != clipTag) return false;
+    if (lines[1] == bareID (param.getParameterID())) return true;
+    if (mode != Mode::window) return false;   // switches take only their own kind
+    return unitKind (lines[2]) == unitKind (param.getCurrentValueAsText());
+}
+
+void ValueText::pasteValue()
+{
+    if (! canPasteValue()) return;
+    const auto lines = juce::StringArray::fromLines (juce::SystemClipboard::getTextFromClipboard());
+    const float norm = juce::jlimit (0.0f, 1.0f, param.getValueForText (lines[2]));
+    attachment.setValueAsCompleteGesture (param.convertFrom0to1 (norm));
+}
+
 void ValueText::showMenu()
 {
     const auto id = param.getParameterID();
@@ -210,6 +261,10 @@ void ValueText::showMenu()
         m.addSeparator();
     }
 
+    m.addItem (3, "Copy value");
+    m.addItem (4, "Paste value", canPasteValue());
+    m.addSeparator();
+
     const int cc = proc.getMidiCC (id);
     m.addItem (1, proc.isLearning (id) ? "Cancel MIDI Learn" : "MIDI Learn");
     if (cc >= 0) m.addItem (2, "Forget MIDI (CC " + juce::String (cc) + ")");
@@ -221,6 +276,8 @@ void ValueText::showMenu()
         auto& pr = safe->proc;
         if (result == 1)       { if (pr.isLearning (id)) pr.cancelMidiLearn(); else pr.startMidiLearn (id); }
         else if (result == 2)  pr.forgetMidi (id);
+        else if (result == 3)  safe->copyValue();
+        else if (result == 4)  safe->pasteValue();
         else if (result >= 200) pr.removeModRow (result - 200);
         else if (result >= 100) pr.addModRow (result - 100, safe->modIndex, 0.25f);
         safe->repaint();
@@ -235,6 +292,8 @@ void ValueText::resized()
 void ValueText::mouseDown (const juce::MouseEvent& e)
 {
     if (editor != nullptr) return;
+    if (auto* ed = findParentComponentOfClass<juce::AudioProcessorEditor>())   // so Cmd+C / Cmd+V reach Glimt
+        if (ed->getWantsKeyboardFocus()) ed->grabKeyboardFocus();
     if (e.mods.isPopupMenu()) { showMenu(); return; }
 
     if (mode == Mode::segments)
@@ -832,6 +891,11 @@ void FlatLook::drawButtonBackground (juce::Graphics& g, juce::Button& b, const j
         theme::drawWindow (g, b.getLocalBounds().toFloat().withTrimmedBottom (2.0f), over || down);
         return;
     }
+    if (b.getProperties()["rubber"])
+    {
+        theme::drawRubber (g, b.getLocalBounds().toFloat(), down, over, b.getX() * 7 + b.getY() * 13);
+        return;
+    }
     const auto r = b.getLocalBounds().toFloat().withTrimmedBottom (theme::keyDepth);
     theme::drawKey (g, r, down || b.getToggleState(), over, 3.0f, b.getButtonText().hashCode() + b.getX() * 7 + b.getY() * 13);   // a stable patch of rust per key
 }
@@ -852,7 +916,8 @@ void FlatLook::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool over
         return;
     }
 
-    if (pressed && ! props["window"]) r.translate (0.0f, theme::keyDepth - 1.0f);
+    if (props["rubber"])  r = theme::rubberCap (b.getLocalBounds().toFloat(), down);
+    else if (pressed)     r.translate (0.0f, theme::keyDepth - 1.0f);
     const auto icon = props["icon"].toString();
     if (icon == "down")
     {
@@ -1257,7 +1322,16 @@ SlotTab::SlotTab (GlimtProcessor& p, int slotIndex)
 {
     onAttachment.sendInitialUpdate();
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    setTooltip ("Slot " + slotName (slotIndex) + ": click to open, M to mute, right-click for more");
+}
+
+// the hint, with the whole file name (the key only has room for the start of it)
+juce::String SlotTab::getTooltip()
+{
+    auto f = proc.getCurrentFile (slot);
+    if (f == juce::File()) f = proc.getMissingFile (slot);
+    const juce::String hint = "click to open, M to mute, S to solo, right-click for more";
+    return f == juce::File() ? "Slot " + slotName (slot) + ": " + hint
+                             : slotName (slot) + ": " + f.getFileName() + "\n" + hint;
 }
 
 void SlotTab::paint (juce::Graphics& g)
@@ -1272,40 +1346,47 @@ void SlotTab::paint (juce::Graphics& g)
     theme::drawKey (g, b, selected, isMouseOver(), 3.0f, 977 + slot * 131);
     auto face = b.translated (0.0f, selected ? theme::keyDepth - 1.0f : 0.0f);
 
-    // M: the mute part at the start of the key, red and sunk while the slot is off
-    auto m = face.removeFromLeft (muteW);
-    const bool muted = ! on && (hasFile || proc.getMissingFile (slot) != juce::File());
-    if (muted)
-    {
-        juce::ColourGradient red (juce::Colour (0xff3a1a12), 0.0f, m.getY(), juce::Colour (0xff2a120c), 0.0f, m.getBottom(), false);
-        g.setGradientFill (red);
-        g.fillRoundedRectangle (m.reduced (1.0f), 2.0f);
-        juce::ColourGradient sh (juce::Colours::black.withAlpha (0.8f), 0.0f, m.getY(), juce::Colours::transparentBlack, 0.0f, m.getY() + 5.0f, false);
-        g.setGradientFill (sh);
-        g.fillRoundedRectangle (m.reduced (1.0f), 2.0f);
-    }
-    g.setColour (juce::Colours::black);
-    g.fillRect (m.getRight() - 1.0f, m.getY() + 2.0f, 1.0f, m.getHeight() - 4.0f);
-    g.setColour (juce::Colours::white.withAlpha (0.07f));
-    g.fillRect (m.getRight(), m.getY() + 2.0f, 1.0f, m.getHeight() - 4.0f);
-    g.setFont (font (12.0f));
-    theme::drawGlowText (g, "M", m, juce::Justification::centred, muted ? juce::Colour (0xffff6a4a) : theme::keyText.withAlpha (0.6f), muted ? 1.0f : 0.0f);
+    // M and S side by side at the start of the key: mute (red letter) and solo (muted green, like an
+    // old pilot lamp: it can't be mistaken for the amber letter of a slot that sounds)
+    auto mArea = face.removeFromLeft (buttonW);
+    auto sArea = face.removeFromLeft (buttonW);
+    const int solo = proc.getSoloSlot();
+    const bool soloed = solo == slot;
+    const bool muted = ! on;                                                  // with or without a sample
+    const bool silencedBySolo = solo >= 0 && ! soloed && on;                  // quiet because another slot is solo
 
-    // lamp (lit while the slot sounds), letter, file name
-    theme::drawLed (g, { face.getX() + 10.0f, face.getCentreY() }, on && playing);
-    face.removeFromLeft (18.0f);
+    // two black rubber buttons; the letter on each carries the colour (lit when the button is down)
+    // switched on, the button lights up from behind and its letter glows bright
+    const juce::Colour muteLamp (0xffd2321e), soloLamp (0xff4cb43a);
+    theme::drawRubber (g, mArea, muted, false, 311 + slot * 17, muted ? muteLamp : juce::Colours::transparentBlack);
+    theme::drawRubber (g, sArea, soloed, false, 517 + slot * 23, soloed ? soloLamp : juce::Colours::transparentBlack);
+    g.setFont (font (12.0f));
+    theme::drawGlowText (g, "M", theme::rubberCap (mArea, muted), juce::Justification::centred,
+                         muted ? juce::Colour (0xffffb09a) : juce::Colour (0xffb06a58), muted ? 2.0f : 0.0f);
+    theme::drawGlowText (g, "S", theme::rubberCap (sArea, soloed), juce::Justification::centred,
+                         soloed ? juce::Colour (0xffd2ffb4) : juce::Colour (0xff86a064), soloed ? 2.0f : 0.0f);
+    const float dim = silencedBySolo ? 0.45f : 1.0f;   // another slot is solo: this one is quiet, its key dims
+
+    // the letter (it lights up amber while the slot sounds), then the file name
+    face.removeFromLeft (6.0f);
     g.setFont (font (16.0f));
-    g.setColour (on && hasFile ? juce::Colour (0xfff3e6cc) : theme::keyText.withAlpha (0.55f));
-    g.drawText (slotName (slot), face.removeFromLeft (14.0f), juce::Justification::centredLeft, false);
-    g.setFont (juce::Font (juce::FontOptions (11.5f, juce::Font::bold)));
+    const auto letterArea = face.removeFromLeft (14.0f);
+    if (on && playing && ! silencedBySolo)
+        theme::drawGlowText (g, slotName (slot), letterArea, juce::Justification::centredLeft, theme::amber, 1.0f);
+    else
+    {
+        g.setColour ((on && hasFile ? juce::Colour (0xfff3e6cc) : theme::keyText.withAlpha (0.55f)).withMultipliedAlpha (dim));
+        g.drawText (slotName (slot), letterArea, juce::Justification::centredLeft, false);
+    }
+    g.setFont (font (13.5f));   // the narrow panel font: more of the name fits
     const auto lost = proc.getMissingFile (slot);
     const auto nameText = hasFile ? f.getFileNameWithoutExtension()
                         : lost != juce::File() ? lost.getFileNameWithoutExtension() : juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x94"));
     const auto nameArea = face.withTrimmedLeft (4.0f).withTrimmedRight (6.0f);
-    g.setColour (juce::Colours::black.withAlpha (0.95f));
+    g.setColour (juce::Colours::black.withAlpha (0.95f * dim));
     g.drawText (nameText, nameArea.translated (0.0f, 1.0f), juce::Justification::centredLeft, true);
-    g.setColour (! hasFile && lost != juce::File() ? juce::Colour (0xffff6a4a)
-                 : on ? juce::Colour (0xffece3d2) : juce::Colour (0xffb9af9e));
+    g.setColour ((! hasFile && lost != juce::File() ? juce::Colour (0xffff6a4a)
+                  : on ? juce::Colour (0xffece3d2) : juce::Colour (0xffb9af9e)).withMultipliedAlpha (dim));
     g.drawText (nameText, nameArea, juce::Justification::centredLeft, true);
 }
 
@@ -1335,10 +1416,19 @@ void SlotTab::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
-    if (e.position.x < muteW + 1.0f)
+    if (e.position.x < 2.0f * buttonW + 1.0f)
     {
-        const bool on = proc.apvts.getRawParameterValue (slotParamID (slot, ParamIDs::slotOn))->load() > 0.5f;
-        onAttachment.setValueAsCompleteGesture (on ? 0.0f : 1.0f);
+        if (e.position.x < buttonW)
+        {
+            // M: mute
+            const bool on = proc.apvts.getRawParameterValue (slotParamID (slot, ParamIDs::slotOn))->load() > 0.5f;
+            onAttachment.setValueAsCompleteGesture (on ? 0.0f : 1.0f);
+        }
+        else
+        {
+            // S: only this slot is heard; again: everything back (solo is for listening, it isn't saved)
+            proc.setSoloSlot (proc.getSoloSlot() == slot ? -1 : slot);
+        }
         repaint();
         return;
     }
@@ -1349,6 +1439,8 @@ void SlotTab::tick()
 {
     const bool playing = proc.isSlotPlaying (slot);
     if (playing != lastPlaying) { lastPlaying = playing; repaint(); }
+    const int solo = proc.getSoloSlot();
+    if (solo != lastSolo) { lastSolo = solo; repaint(); }
 }
 
 //==============================================================================
@@ -1658,6 +1750,7 @@ GlimtEditor::GlimtEditor (GlimtProcessor& p)
 {
     setLookAndFeel (&look);
     tooltips.setLookAndFeel (&look);
+    setWantsKeyboardFocus (true);   // only Cmd/Ctrl + C / V are used; every other key goes on to the host
     addAndMakeVisible (rack);
     rack.setBounds (0, 0, theme::rackW, theme::rackH);
     rack.onPaint = [this] (juce::Graphics& g) { paintRack (g); };
@@ -1726,6 +1819,9 @@ GlimtEditor::GlimtEditor (GlimtProcessor& p)
     saveButton.setButtonText ("SAVE");
     undoButton.setButtonText ({});
     redoButton.setButtonText ({});
+    // the small buttons pressed often and fast are black rubber, like on old machines
+    for (auto* b : { &presetPrev, &presetNext, &prevButton, &nextButton, &undoButton, &redoButton })
+        b->getProperties().set ("rubber", true);
     undoButton.getProperties().set ("icon", "undo");
     redoButton.getProperties().set ("icon", "redo");
     undoButton.setTooltip ("Undo");
@@ -1956,8 +2052,8 @@ void GlimtEditor::layoutRack()
 
     // tabs on the left of the slot page's top row
     auto tabRow = pageArea.withHeight (SlotPage::stripH);
-    for (auto& t : tabs) t->setBounds (tabRow.removeFromLeft (120));
-    lfoTab->setBounds (tabRow.removeFromLeft (64));
+    for (auto& t : tabs) t->setBounds (tabRow.removeFromLeft (136));   // room for M and S, still left of KEYS
+    lfoTab->setBounds (tabRow.removeFromLeft (54));
 }
 
 void GlimtEditor::refreshFromProcessor()
@@ -2114,6 +2210,26 @@ void GlimtEditor::askDeletePreset()
                                         }));
 }
 
+// Cmd+C / Cmd+V (Ctrl on Windows, and Ctrl on the Mac too) over a value: copy it / paste onto it.
+// In REAPER the plug-in gets these keys only with "Send all keyboard input to plug-in" on
+bool GlimtEditor::keyPressed (const juce::KeyPress& key)
+{
+    const auto mods = key.getModifiers();
+    if (! (mods.isCommandDown() || mods.isCtrlDown()) || mods.isShiftDown() || mods.isAltDown()) return false;
+    // the key code, not the typed character: with Ctrl on the Mac the character is a control code
+    const auto c = juce::CharacterFunctions::toLowerCase ((juce::juce_wchar) key.getKeyCode());
+    if (c != 'c' && c != 'v') return false;
+
+    auto* under = juce::Desktop::getInstance().getMainMouseSource().getComponentUnderMouse();
+    auto* vt = dynamic_cast<ValueText*> (under);
+    if (vt == nullptr && under != nullptr) vt = under->findParentComponentOfClass<ValueText>();
+    if (vt == nullptr || ! isParentOf (vt)) return false;
+
+    if (c == 'c') vt->copyValue();
+    else          vt->pasteValue();
+    return true;
+}
+
 void GlimtEditor::openChooser()
 {
     const int s = slot();
@@ -2167,7 +2283,7 @@ void GlimtEditor::filesDropped (const juce::StringArray& files, int x, int y)
 
     for (const auto& f : files)
     {
-        if (proc.userLoadSample (target, juce::File (f)))   // into an empty slot: also switches it on
+        if (proc.userLoadSample (target, juce::File (f)))
             break;
     }
     if (target != slot() || showingLfo) selectSlot (target);   // show where the sound went

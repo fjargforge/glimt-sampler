@@ -53,6 +53,11 @@ public:
     void setCompact (bool c) { compact = c; repaint(); } // second row: smaller text
     void tickMod();                                       // repaint while modulated / learning
 
+    // Copy / paste a value (also between slots and Glimt instances: it goes through the clipboard)
+    void copyValue();
+    bool canPasteValue() const;
+    void pasteValue();
+
 private:
     void showEditor();
     void closeEditor (bool apply);
@@ -221,7 +226,7 @@ private:
 
 //==============================================================================
 // A slot key: M (mute) at its start, a lamp lit while the slot sounds, letter and file name.
-class SlotTab : public juce::Component, public juce::SettableTooltipClient
+class SlotTab : public juce::Component, public juce::TooltipClient
 {
 public:
     SlotTab (GlimtProcessor&, int slot);
@@ -231,17 +236,19 @@ public:
     void mouseEnter (const juce::MouseEvent&) override { repaint(); }
     void mouseExit (const juce::MouseEvent&) override  { repaint(); }
     void tick();
+    juce::String getTooltip() override;
 
     std::function<void (int)> onSelect, onOpen;
     bool selected = false;
 
 private:
-    static constexpr float muteW = 26.0f;   // the M part at the start of the key
+    static constexpr float buttonW = 22.0f;   // M and S, side by side at the start of the key
 
     GlimtProcessor& proc;
     const int slot;
     juce::ParameterAttachment onAttachment;
     bool lastPlaying = false;
+    int lastSolo = -1;
 };
 
 //==============================================================================
@@ -332,6 +339,7 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    bool keyPressed (const juce::KeyPress&) override;   // Cmd/Ctrl + C / V over a value
 
     bool isInterestedInFileDrag (const juce::StringArray&) override;
     void fileDragEnter (const juce::StringArray&, int, int) override { dragHover = true; repaint(); }

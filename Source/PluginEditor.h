@@ -328,6 +328,8 @@ private:
 };
 
 //==============================================================================
+void keepKeyboardForHost (juce::Component&);   // see PluginEditor.cpp
+
 class GlimtEditor : public juce::AudioProcessorEditor,
                     public juce::FileDragAndDropTarget,
                     private juce::ChangeListener,
@@ -339,6 +341,7 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void parentHierarchyChanged() override;
 
     bool isInterestedInFileDrag (const juce::StringArray&) override;
     void fileDragEnter (const juce::StringArray&, int, int) override { dragHover = true; repaint(); }

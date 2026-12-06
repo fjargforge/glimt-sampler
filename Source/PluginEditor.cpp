@@ -187,6 +187,21 @@ void ValueText::tickMod()
 }
 
 //==============================================================================
+// The keyboard belongs to the host. FL Studio plays notes from the computer keyboard, REAPER has its
+// shortcuts: a click on Glimt must not take the keys away. JUCE buttons want the keyboard by default,
+// so every component here is told not to (except text fields while a value is being typed).
+void keepKeyboardForHost (juce::Component& c)
+{
+    if (dynamic_cast<juce::TextEditor*> (&c) == nullptr)
+    {
+        c.setWantsKeyboardFocus (false);
+        c.setMouseClickGrabsKeyboardFocus (false);
+    }
+    for (auto* child : c.getChildren())
+        keepKeyboardForHost (*child);
+}
+
+//==============================================================================
 // Copy / paste. The clipboard holds "Glimt value", the parameter's name without the slot, and the value as text.
 // A value goes onto the same setting in any slot, or onto another setting with the same kind of unit
 // (a time onto a time, a frequency onto a frequency, % onto %...)
@@ -407,6 +422,7 @@ void ValueText::closeEditor (bool apply)
     ed->setVisible (false);
     removeChildComponent (ed);
     juce::MessageManager::callAsync ([ed] { delete ed; });
+    juce::Component::unfocusAllComponents();   // the value is in: the keys go back to the host
     repaint();
 }
 
@@ -1617,6 +1633,7 @@ void LfoPage::refresh()
     {
         rows.push_back (std::make_unique<ModRowComp> (proc, r));
         table.addAndMakeVisible (*rows.back());
+        keepKeyboardForHost (*rows.back());
     }
     resized();
 }
@@ -1873,6 +1890,7 @@ GlimtEditor::GlimtEditor (GlimtProcessor& p)
     layoutRack();
     proc.addChangeListener (this);
     selectSlot (proc.getSelectedSlot());
+    keepKeyboardForHost (*this);
     startTimerHz (30);
     // a small screen: open at the biggest size that fits, whatever was saved
     float startScale = proc.getUiScale();
@@ -2207,6 +2225,13 @@ void GlimtEditor::askDeletePreset()
                                         {
                                             if (safe != nullptr && ok == 1) safe->proc.deletePreset();
                                         }));
+}
+
+void GlimtEditor::parentHierarchyChanged()
+{
+    // on Windows a click activates the plug-in window for typing unless the top component says no
+    if (auto* top = getTopLevelComponent())
+        top->setMouseClickGrabsKeyboardFocus (false);
 }
 
 void GlimtEditor::openChooser()

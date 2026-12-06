@@ -292,8 +292,6 @@ void ValueText::resized()
 void ValueText::mouseDown (const juce::MouseEvent& e)
 {
     if (editor != nullptr) return;
-    if (auto* ed = findParentComponentOfClass<juce::AudioProcessorEditor>())   // so Cmd+C / Cmd+V reach Glimt
-        if (ed->getWantsKeyboardFocus()) ed->grabKeyboardFocus();
     if (e.mods.isPopupMenu()) { showMenu(); return; }
 
     if (mode == Mode::segments)
@@ -1750,7 +1748,8 @@ GlimtEditor::GlimtEditor (GlimtProcessor& p)
 {
     setLookAndFeel (&look);
     tooltips.setLookAndFeel (&look);
-    setWantsKeyboardFocus (true);   // only Cmd/Ctrl + C / V are used; every other key goes on to the host
+    // Glimt never takes the keyboard (only while a value is being typed): hosts like FL Studio
+    // play notes from the computer keyboard, and a plug-in holding the keys would silence them
     addAndMakeVisible (rack);
     rack.setBounds (0, 0, theme::rackW, theme::rackH);
     rack.onPaint = [this] (juce::Graphics& g) { paintRack (g); };
@@ -2208,26 +2207,6 @@ void GlimtEditor::askDeletePreset()
                                         {
                                             if (safe != nullptr && ok == 1) safe->proc.deletePreset();
                                         }));
-}
-
-// Cmd+C / Cmd+V (Ctrl on Windows, and Ctrl on the Mac too) over a value: copy it / paste onto it.
-// In REAPER the plug-in gets these keys only with "Send all keyboard input to plug-in" on
-bool GlimtEditor::keyPressed (const juce::KeyPress& key)
-{
-    const auto mods = key.getModifiers();
-    if (! (mods.isCommandDown() || mods.isCtrlDown()) || mods.isShiftDown() || mods.isAltDown()) return false;
-    // the key code, not the typed character: with Ctrl on the Mac the character is a control code
-    const auto c = juce::CharacterFunctions::toLowerCase ((juce::juce_wchar) key.getKeyCode());
-    if (c != 'c' && c != 'v') return false;
-
-    auto* under = juce::Desktop::getInstance().getMainMouseSource().getComponentUnderMouse();
-    auto* vt = dynamic_cast<ValueText*> (under);
-    if (vt == nullptr && under != nullptr) vt = under->findParentComponentOfClass<ValueText>();
-    if (vt == nullptr || ! isParentOf (vt)) return false;
-
-    if (c == 'c') vt->copyValue();
-    else          vt->pasteValue();
-    return true;
 }
 
 void GlimtEditor::openChooser()

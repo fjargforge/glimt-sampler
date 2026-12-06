@@ -26,7 +26,6 @@ Drop a sound in, play it across the keyboard, loop it with a smooth crossfade or
 | Wave | Drag **S / E** (bottom) for start and end, **L** (top) for the loop, **P** (top, Scan) for the scan centre. Hold **Shift** to drag without snapping |
 | Slot keys | Click to open the slot, **M** to mute it, **S** to hear it alone (click S again to hear all; solo isn't saved). **Right-click** for *Open a sound… / Remove sample / Copy settings / Paste settings* |
 | Any value, right-click | *Copy value / Paste value*, *Modulate with…*, remove a route, *MIDI Learn / Forget MIDI* |
-| Copy / paste a value | Hover over it and press **Cmd+C / Cmd+V** (Ctrl on Windows). A value pastes onto the same setting in another slot, or onto any setting with the same kind of unit (time, frequency, %…). In REAPER, turn on *Send all keyboard input to plug-in* in the FX window's **+** menu, or REAPER keeps these keys for itself. The right-click menu always works |
 | Bare panel, right-click | Window size, samples folder |
 | Typing values | `A3`, `C#2` or a note number for notes, `250 ms` or `2 s` for times, `1.5k` for frequencies |
 

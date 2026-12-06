@@ -51,6 +51,8 @@ public:
 
     void setDimmed (bool d) { if (dimmed != d) { dimmed = d; repaint(); } }
     void setCompact (bool c) { compact = c; repaint(); } // second row: smaller text
+    void setFader() { if (mode == Mode::knob) { mode = Mode::fader; repaint(); } }   // a vertical fader instead of a knob (the envelope)
+    void noKnob() { if (mode == Mode::knob) { mode = Mode::window; repaint(); } } // the top strip has no room for knobs
     void tickMod();                                       // repaint while modulated / learning
 
     // Copy / paste a value (also between slots and Glimt instances: it goes through the clipboard)
@@ -73,10 +75,17 @@ private:
     juce::String label;
     bool discrete = false, dragging = false, dimmed = false, compact = false;
     float labelH() const { return compact ? 14.0f : 16.0f; }
+    float labelGap() const { return compact ? 3.0f : 4.0f; }
+    juce::Point<float> knobCentre() const;
+    juce::Rectangle<float> editArea() const;   // where a value is typed
+    float faderTop() const    { return labelH() + labelGap() + 11.0f; }
+    float faderBottom() const { return controlArea().getY() - 12.0f; }
+    float knobRadius() const { return 14.0f; }   // one size everywhere
     float valueH() const { return compact ? 22.0f : 26.0f; }
 
-    // how the value is shown: an amber window, an on/off key with a lamp, or a row of keys
-    enum class Mode { window, toggle, segments };
+    // how the value is shown: a knob with its value under it, an amber window (notes and numbers),
+    // an on/off key with a lamp, or a row of keys
+    enum class Mode { window, toggle, segments, knob, fader };
     Mode mode = Mode::window;
     juce::StringArray segmentNames;
     juce::Rectangle<float> controlArea() const;
@@ -110,7 +119,7 @@ private:
         bool top = false; // loop / scan handles sit at the top, start/end at the bottom
     };
 
-    enum { hStart, hEnd, hLoopStart, hLoopEnd, hScanPos };
+    enum { hStart, hEnd, hLoopStart, hLoopEnd, hScanPos, hScanRange };   // Range: the edges of the scan window
 
     void rebuildPeaks();
     int waveW() const;
@@ -125,13 +134,16 @@ private:
 
     void drawCrossfade (juce::Graphics&, const glimt::EngineParams&);
     void drawScan (juce::Graphics&, const glimt::EngineParams&);
+    float scanCentre() const;                          // P kept inside Start..End
+    float modOffset (int index) const { return index >= 0 ? proc.getModOffset (index) : 0.0f; }
     float snapToZero (float norm) const;
 
     GlimtProcessor& proc;
     const int slot;
     glimt::SamplePtr sample;
     std::vector<std::pair<float, float>> peaks;
-    std::array<Handle, 5> handles; // start, end, loopStart, loopEnd, scanPos
+    std::array<Handle, 6> handles; // start, end, loopStart, loopEnd, scanPos, scanRange
+    int modPos = -1, modRange = -1; // modulation targets of Position and Range (for drawing where the window is now)
     int dragging = -1;
     float playPos = -1.0f;
     int builtWidth = -1;
@@ -191,7 +203,7 @@ public:
     void setSample (glimt::SamplePtr s) { waveform.setSample (std::move (s)); waveform.repaint(); }
     void tick();
 
-    static constexpr int stripH = 40; // top row, next to the slot tabs
+    static constexpr int stripH = 44; // top row, next to the slot tabs
 
 private:
     ValueText& add (const char* base, const juce::String& label, bool global = false);
@@ -243,6 +255,7 @@ public:
 
 private:
     static constexpr float buttonW = 22.0f;   // M and S, side by side at the start of the key
+    static constexpr float buttonInset = 4.0f; // air between the key's left edge and M
 
     GlimtProcessor& proc;
     const int slot;
@@ -275,7 +288,8 @@ private:
     void push() { proc.setModRow (info.row, info.source, info.target, info.amount); proc.markDirty(); repaint(); }
     void chooseSource();
     void chooseTarget();
-    juce::Rectangle<int> amountArea() const { return { 402, 0, 236, getHeight() }; }
+    static constexpr float faderLeft = 414.0f, faderRight = 594.0f;   // the amount fader's travel
+    juce::Rectangle<int> amountArea() const { return { 402, 0, 280, getHeight() }; }
 
     GlimtProcessor& proc;
     GlimtProcessor::RowInfo info;

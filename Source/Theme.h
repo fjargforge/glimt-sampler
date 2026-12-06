@@ -14,7 +14,7 @@ namespace theme
     inline const juce::Colour waveCol   { 0xffc9bca3 };
     inline const juce::Colour red       { 0xffff5a3c };
 
-    constexpr int rackW = 1080, rackH = 660, cheekW = 30;
+    constexpr int rackW = 1080, rackH = 762, cheekW = 30;   // taller since the values became knobs
 
     inline juce::Typeface::Ptr faceFrom (const char* name)
     {
@@ -54,6 +54,9 @@ namespace theme
     {
         if (img.isValid())
         {
+            // fillDestination scales the picture past r on one side: clip, or the metal spills over the wood
+            juce::Graphics::ScopedSaveState save (g);
+            g.reduceClipRegion (r.getSmallestIntegerContainer());
             g.setOpacity (1.0f);   // drawImage uses the alpha of the last colour set: draw images fully opaque
             g.drawImage (img, r, juce::RectanglePlacement::fillDestination);
         }
@@ -137,6 +140,235 @@ namespace theme
             g.setColour (juce::Colours::white.withAlpha (0.07f));          // a faint rim on the edge
             g.drawRoundedRectangle (r.reduced (0.5f), corner, 1.0f);
         }
+    }
+
+    // Fine grain for the glass screens: one small tile of light and dark specks, made once and tiled
+    inline const juce::Image& grainTile()
+    {
+        static const juce::Image tile = []
+        {
+            juce::Image im (juce::Image::ARGB, 192, 192, true);
+            juce::Random rnd (1234);
+            juce::Image::BitmapData bd (im, juce::Image::BitmapData::writeOnly);
+            for (int y = 0; y < 192; ++y)
+                for (int x = 0; x < 192; ++x)
+                {
+                    const float v = (rnd.nextFloat() + rnd.nextFloat() + rnd.nextFloat()) / 1.5f - 1.0f;   // roughly bell-shaped, -1..1
+                    if (v > 0.25f)       bd.setPixelColour (x, y, juce::Colours::white.withAlpha (juce::jmin (0.13f, (v - 0.25f) * 0.18f)));
+                    else if (v < -0.25f) bd.setPixelColour (x, y, juce::Colours::black.withAlpha (juce::jmin (0.16f, (-v - 0.25f) * 0.22f)));
+                }
+            return im;
+        }();
+        return tile;
+    }
+
+    inline void drawGrain (juce::Graphics& g, juce::Rectangle<float> r)
+    {
+        juce::Graphics::ScopedSaveState save (g);
+        g.reduceClipRegion (r.toNearestInt());
+        g.setTiledImageFill (grainTile(), (int) r.getX(), (int) r.getY(), 1.0f);
+        g.fillRect (r);
+    }
+
+    // A recessed tray under a group of controls: half a tone darker than the panel, a soft inner shadow
+    inline void drawTray (juce::Graphics& g, juce::Rectangle<float> r)
+    {
+        const float corner = 4.0f;
+        g.setColour (juce::Colours::black.withAlpha (0.24f));
+        g.fillRoundedRectangle (r, corner);
+        juce::Graphics::ScopedSaveState save (g);
+        juce::Path clip;
+        clip.addRoundedRectangle (r, corner);
+        g.reduceClipRegion (clip);
+        juce::ColourGradient top (juce::Colours::black.withAlpha (0.45f), 0.0f, r.getY(),
+                                  juce::Colours::transparentBlack, 0.0f, r.getY() + 7.0f, false);
+        g.setGradientFill (top);
+        g.fillRect (r);
+        for (auto side : { 0, 1 })
+        {
+            const float x = side == 0 ? r.getX() : r.getRight() - 5.0f;
+            juce::ColourGradient edge (juce::Colours::black.withAlpha (side == 0 ? 0.3f : 0.0f), x, 0.0f,
+                                       juce::Colours::black.withAlpha (side == 0 ? 0.0f : 0.3f), x + 5.0f, 0.0f, false);
+            g.setGradientFill (edge);
+            g.fillRect (x, r.getY(), 5.0f, r.getHeight());
+        }
+        g.setColour (juce::Colours::white.withAlpha (0.07f));
+        g.drawHorizontalLine ((int) r.getBottom() - 1, r.getX() + corner, r.getRight() - corner);
+    }
+
+    // A black bakelite knob with a knurled rim, an engraved scale of dots and an amber pointer.
+    // value: 0..1 over 270 degrees. arcFrom / arcTo (0..1): a glowing arc around it (modulation, or a bipolar amount)
+    constexpr float knobDots = 7.5f;   // the scale of dots sits this far out from the knob's rim
+
+    inline void drawKnob (juce::Graphics& g, juce::Point<float> c, float radius, float value, bool bright,
+                          float arcFrom = -1.0f, float arcTo = -1.0f, bool dots = true)
+    {
+        const float a0 = juce::MathConstants<float>::pi * 1.25f, span = juce::MathConstants<float>::pi * 1.5f;   // 7:30 to 4:30
+        auto pointAt = [&c] (float r, float a) { return juce::Point<float> (c.x + r * std::sin (a), c.y - r * std::cos (a)); };
+        const float start = -span * 0.5f;   // angles measured from 12 o'clock
+
+        if (dots)
+            for (int i = 0; i <= 10; ++i)
+            {
+                const auto p = pointAt (radius + knobDots, start + span * (float) i / 10.0f);
+                g.setColour (juce::Colour (0xff968c7a).withAlpha (0.6f));
+                g.fillEllipse (juce::Rectangle<float> (1.6f, 1.6f).withCentre (p));
+            }
+        juce::ignoreUnused (a0);
+
+        // shadow under it
+        g.setColour (juce::Colours::black.withAlpha (0.55f));
+        g.fillEllipse (juce::Rectangle<float> (radius * 2.0f + 2.0f, radius * 2.0f + 2.0f).withCentre (c.translated (0.0f, 2.0f)));
+
+        // knurled rim: the bakelite photo, darkened, with ridges over it
+        const auto body = juce::Rectangle<float> (radius * 2.0f, radius * 2.0f).withCentre (c);
+        const auto bakelite = image ("bakelite_jpg");
+        const int seed = (int) c.x * 31 + (int) c.y * 17;   // every knob gets its own patch of the photo
+        g.setColour (juce::Colour (0xff161514));
+        g.fillEllipse (body);
+        drawTexture (g, bakelite, body, seed, radius);
+        g.setColour (juce::Colours::black.withAlpha (0.35f));
+        g.fillEllipse (body);
+        for (int i = 0; i < 40; ++i)
+        {
+            const float a = juce::MathConstants<float>::twoPi * (float) i / 40.0f;
+            const float lit = juce::jmax (0.0f, -std::cos (a + 0.6f));   // lighter toward the upper left
+            g.setColour (juce::Colour::greyLevel (0.2f + 0.14f * lit));
+            g.drawLine (juce::Line<float> (pointAt (radius - 0.8f, a), pointAt (radius - 3.4f, a)), 0.8f);
+        }
+
+        // the cap: the bakelite photo, lit like a soft dome (lighter at the top left, falling into shadow)
+        const float capR = radius - 3.8f;
+        const auto cap = juce::Rectangle<float> (capR * 2.0f, capR * 2.0f).withCentre (c);
+        g.setColour (juce::Colour (0xff262422));
+        g.fillEllipse (cap);
+        drawTexture (g, bakelite, cap, seed + 7, capR);
+        juce::ColourGradient dome (juce::Colours::white.withAlpha (0.10f), c.x - capR * 0.35f, c.y - capR * 0.5f,
+                                   juce::Colours::black.withAlpha (0.55f), c.x + capR * 0.6f, c.y + capR, true);
+        g.setGradientFill (dome);
+        g.fillEllipse (cap);
+        g.setColour (juce::Colours::black.withAlpha (0.6f));
+        g.drawEllipse (cap, 0.8f);
+
+        // modulation / amount arc, hugging the rim
+        if (arcFrom >= 0.0f && std::abs (arcTo - arcFrom) > 0.002f)
+        {
+            juce::Path arc;
+            const float r = radius + 1.6f;   // on the rim's edge, well inside the dots
+            arc.addCentredArc (c.x, c.y, r, r, 0.0f, start + span * juce::jmin (arcFrom, arcTo), start + span * juce::jmax (arcFrom, arcTo), true);
+            g.setColour (amber.withAlpha (0.25f));
+            g.strokePath (arc, juce::PathStrokeType (2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.setColour (amber);
+            g.strokePath (arc, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+
+        // pointer
+        const float a = start + span * juce::jlimit (0.0f, 1.0f, value);
+        g.setColour (bright ? juce::Colour (0xffffc460) : juce::Colour (0xffd6a050));
+        g.drawLine (juce::Line<float> (pointAt (capR * 0.2f, a), pointAt (capR - 1.0f, a)), 1.8f);
+    }
+
+    // A mixer fader cap: the bakelite photo, ribbed, lit from the top (vertical) or the left (horizontal),
+    // with an amber line across its middle like the knob pointers
+    inline void drawFaderCap (juce::Graphics& g, juce::Rectangle<float> r, bool vertical, int seed)
+    {
+        g.setColour (juce::Colours::black.withAlpha (0.5f));
+        g.fillRoundedRectangle (r.translated (0.0f, 2.5f).expanded (1.0f), 3.0f);
+        g.setColour (juce::Colour (0xff1c1b19));
+        g.fillRoundedRectangle (r, 2.5f);
+        drawTexture (g, image ("bakelite_jpg"), r, seed, 2.5f);
+
+        const auto from = vertical ? juce::Point<float> (r.getCentreX(), r.getY()) : juce::Point<float> (r.getX(), r.getCentreY());
+        const auto to   = vertical ? juce::Point<float> (r.getCentreX(), r.getBottom()) : juce::Point<float> (r.getRight(), r.getCentreY());
+        juce::ColourGradient light (juce::Colours::white.withAlpha (0.10f), from, juce::Colours::black.withAlpha (0.45f), to, false);
+        g.setGradientFill (light);
+        g.fillRoundedRectangle (r, 2.5f);
+
+        // ribs: dark grooves with a lit edge, none in the middle where the line is
+        const int n = 6;
+        for (int i = 0; i < n; ++i)
+        {
+            const float t = ((float) i + 0.5f) / (float) n;
+            if (std::abs (t - 0.5f) < 0.1f) continue;
+            if (vertical)
+            {
+                const float y = r.getY() + r.getHeight() * t;
+                g.setColour (juce::Colours::black.withAlpha (0.7f));
+                g.drawLine (r.getX() + 3.0f, y, r.getRight() - 3.0f, y, 0.8f);
+                g.setColour (juce::Colours::white.withAlpha (0.09f));
+                g.drawLine (r.getX() + 3.0f, y + 0.8f, r.getRight() - 3.0f, y + 0.8f, 0.6f);
+            }
+            else
+            {
+                const float x = r.getX() + r.getWidth() * t;
+                g.setColour (juce::Colours::black.withAlpha (0.7f));
+                g.drawLine (x, r.getY() + 3.0f, x, r.getBottom() - 3.0f, 0.8f);
+                g.setColour (juce::Colours::white.withAlpha (0.09f));
+                g.drawLine (x + 0.8f, r.getY() + 3.0f, x + 0.8f, r.getBottom() - 3.0f, 0.6f);
+            }
+        }
+        g.setColour (juce::Colour (0xffffc460));
+        if (vertical) g.drawLine (r.getX() + 1.5f, r.getCentreY(), r.getRight() - 1.5f, r.getCentreY(), 1.6f);
+        else          g.drawLine (r.getCentreX(), r.getY() + 1.5f, r.getCentreX(), r.getBottom() - 1.5f, 1.6f);
+        g.setColour (juce::Colours::black.withAlpha (0.85f));
+        g.drawRoundedRectangle (r, 2.5f, 0.8f);
+    }
+
+    // A vertical fader: the slot, an engraved scale on both sides, the cap at value (0..1).
+    // modFrom / modTo (0..1): the slot lights up inside between them (the cap stays where it is set, so it is easy to catch)
+    inline void drawVFader (juce::Graphics& g, float cx, float top, float bottom, float value, int seed,
+                            float modFrom = -1.0f, float modTo = -1.0f)
+    {
+        const auto tick = juce::Colour (0xff968c7a);
+        for (int i = 0; i <= 10; ++i)
+        {
+            const float y = bottom - (bottom - top) * (float) i / 10.0f;
+            const bool longTick = i % 5 == 0;
+            g.setColour (tick.withAlpha (longTick ? 0.75f : 0.45f));
+            for (float side : { -1.0f, 1.0f })
+                g.drawLine (cx + side * 5.0f, y, cx + side * (longTick ? 9.5f : 7.8f), y, 0.8f);
+        }
+        g.setColour (juce::Colour (0xff040403));
+        g.fillRoundedRectangle (cx - 1.4f, top - 3.5f, 2.8f, bottom - top + 7.0f, 1.4f);
+        g.setColour (juce::Colours::white.withAlpha (0.1f));
+        g.drawHorizontalLine (juce::roundToInt (bottom + 3.5f), cx - 1.4f, cx + 1.4f);
+
+        if (modFrom >= 0.0f && std::abs (modTo - modFrom) > 0.002f)
+        {
+            // modulation: the slot glows from inside, from the cap to where the sound is right now
+            const float y0 = bottom - (bottom - top) * juce::jlimit (0.0f, 1.0f, modFrom);
+            const float y1 = bottom - (bottom - top) * juce::jlimit (0.0f, 1.0f, modTo);
+            const float ya = juce::jmin (y0, y1), len = std::abs (y1 - y0);
+            g.setColour (amber.withAlpha (0.22f));                                       // the glow around the lit slot
+            g.fillRoundedRectangle (cx - 3.2f, ya - 1.5f, 6.4f, len + 3.0f, 3.2f);
+            g.setColour (amber.withAlpha (0.9f));
+            g.fillRoundedRectangle (cx - 1.0f, ya, 2.0f, len, 1.0f);
+            g.setColour (amber.withAlpha (0.35f));
+            g.fillEllipse (juce::Rectangle<float> (8.0f, 8.0f).withCentre ({ cx, y1 }));   // a spark where it is now
+            g.setColour (juce::Colour (0xffffe0a8));
+            g.fillEllipse (juce::Rectangle<float> (3.0f, 3.0f).withCentre ({ cx, y1 }));
+        }
+        const float y = bottom - (bottom - top) * juce::jlimit (0.0f, 1.0f, value);
+        drawFaderCap (g, juce::Rectangle<float> (23.0f, 14.0f).withCentre ({ cx, y }), true, seed);
+    }
+
+    // A horizontal bipolar fader (the modulation amount): zero in the middle, marked amber; amount -1..1
+    inline void drawHFader (juce::Graphics& g, float left, float right, float cy, float amount, int seed)
+    {
+        const auto tick = juce::Colour (0xff968c7a);
+        for (int i = 0; i <= 20; ++i)
+        {
+            const float x = left + (right - left) * (float) i / 20.0f;
+            const bool centre = i == 10, longTick = i % 5 == 0;
+            const float len = centre ? 5.0f : (longTick ? 4.0f : 2.5f);
+            g.setColour (centre ? amber.withAlpha (0.9f) : tick.withAlpha (longTick ? 0.7f : 0.4f));
+            for (float side : { -1.0f, 1.0f })
+                g.drawLine (x, cy + side * 4.5f, x, cy + side * (4.5f + len), 0.8f);
+        }
+        g.setColour (juce::Colour (0xff040403));
+        g.fillRoundedRectangle (left - 3.5f, cy - 1.4f, right - left + 7.0f, 2.8f, 1.4f);
+        const float x = (left + right) * 0.5f + (right - left) * 0.5f * juce::jlimit (-1.0f, 1.0f, amount);
+        drawFaderCap (g, juce::Rectangle<float> (14.0f, 22.0f).withCentre ({ x, cy }), false, seed);
     }
 
     // a walnut cheek, lacquer sheen across it and dark ends
@@ -452,7 +684,7 @@ namespace theme
 
         juce::Random rnd (seed);
         const bool big = r.getWidth() > 300.0f;
-        const int dust = big ? (int) (r.getWidth() * r.getHeight() / 1400.0f) : 6;
+        const int dust = big ? (int) (r.getWidth() * r.getHeight() / 4000.0f) : 6;
         for (int i = 0; i < dust; ++i)
         {
             const float x = r.getX() + rnd.nextFloat() * r.getWidth(), y = r.getY() + rnd.nextFloat() * r.getHeight();
@@ -467,6 +699,8 @@ namespace theme
             g.setColour (juce::Colours::white.withAlpha (0.05f + rnd.nextFloat() * 0.06f));
             g.drawLine (x, y, x + len * std::cos (a), y + len * std::sin (a), 0.6f);
         }
+
+        drawGrain (g, r);   // fine film-like grain over the whole glass, the wave included
 
         juce::ColourGradient top (juce::Colours::white.withAlpha (0.07f), 0.0f, r.getY(),
                                   juce::Colours::transparentBlack, 0.0f, r.getY() + r.getHeight() * 0.4f, false);

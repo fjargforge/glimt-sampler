@@ -11,3 +11,4 @@ wood_l.jpg, wood_r.jpg - dark wood grain, photo by The Cleveland Museum of Art o
 metal.jpg (dark metal), keys.jpg (rust), plate.jpg and badge.jpg (grey metal, tinted) -
     photos by resourceboy on Pexels, https://www.pexels.com/@resourceboy/ (Pexels License, https://www.pexels.com/license/)
 rubber.jpg (M and S buttons) - photo by Eva Bronzini on Pexels, https://www.pexels.com/photo/7599717/ (Pexels License)
+bakelite.jpg (knobs, darkened and tinted) - photo by Share Textures on Pexels, https://www.pexels.com/photo/11285435/ (Pexels License)

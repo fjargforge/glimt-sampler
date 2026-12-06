@@ -22,8 +22,8 @@ Drop a sound in, play it across the keyboard, loop it with a smooth crossfade or
 
 | Where | What to do |
 |---|---|
-| Values | Drag up/down, **Shift** for fine steps, mouse wheel, **double-click** to type, **Alt-click** to reset |
-| Wave | Drag **S / E** (bottom) for start and end, **L** (top) for the loop, **P** (top, Scan) for the scan centre. Hold **Shift** to drag without snapping |
+| Knobs and values | Drag up/down, **Shift** for fine steps, mouse wheel, **double-click** to type, **Alt-click** to reset |
+| Wave | Drag **S / E** (bottom) for start and end, **L** (top) for the loop, **P** (top, Scan) for the scan centre, the grips in the middle of the scan window's edges for Range. Hold **Shift** to drag without snapping |
 | Slot keys | Click to open the slot, **M** to mute it, **S** to hear it alone (click S again to hear all; solo isn't saved). **Right-click** for *Open a sound… / Remove sample / Copy settings / Paste settings* |
 | Any value, right-click | *Copy value / Paste value*, *Modulate with…*, remove a route, *MIDI Learn / Forget MIDI* |
 | Bare panel, right-click | Window size, samples folder |

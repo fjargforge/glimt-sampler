@@ -47,28 +47,63 @@ ValueText::ValueText (GlimtProcessor& pr, juce::RangedAudioParameter& p, const j
         for (int v = ip->getRange().getStart(); v <= ip->getRange().getEnd(); ++v) segmentNames.add (juce::String (v));
     }
 
+    // a continuous value is a knob; notes and MIDI numbers stay in an amber window (a knob is no way to pick "C4")
+    if (mode == Mode::window && ! discrete)
+    {
+        const auto id = p.getParameterID();
+        const auto bare = id.length() > 2 && id[1] == '_' ? id.substring (2) : id;
+        const bool number = bare == ParamIDs::root || bare == ParamIDs::keyLo || bare == ParamIDs::keyHi
+                         || bare == ParamIDs::velLo || bare == ParamIDs::velHi;
+        if (! number) mode = Mode::knob;
+    }
+
     setMouseCursor (discrete ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::UpDownResizeCursor);
     setRepaintsOnMouseActivity (true);
     attachment.sendInitialUpdate();
 }
 
+juce::Point<float> ValueText::knobCentre() const
+{
+    return { getWidth() * 0.5f, labelH() + labelGap() + knobRadius() + theme::knobDots };
+}
+
 juce::Rectangle<float> ValueText::controlArea() const
 {
     auto b = getLocalBounds().toFloat();
-    b.removeFromTop (labelH());
+    b.removeFromTop (labelH() + labelGap());   // air between the engraved name and the control
+    if (mode == Mode::fader)
+        return { 2.0f, (float) getHeight() - 17.0f, getWidth() - 4.0f, 15.0f };   // the number under the fader
+    if (mode == Mode::knob)
+    {
+        // the number under the knob (also where the value is typed)
+        const float y = knobCentre().y + knobRadius() + theme::knobDots + 4.0f;   // a little air under the dots
+        return { 2.0f, y, getWidth() - 4.0f, compact ? 13.0f : 15.0f };
+    }
     b = b.removeFromTop (valueH());
-    if (mode == Mode::toggle)   return b.withWidth (juce::jmin (b.getWidth(), compact ? 54.0f : 60.0f)).withTrimmedBottom (theme::keyDepth);
+    auto centred = [&b] (float w) { return b.withSizeKeepingCentre (juce::jmin (b.getWidth(), w), b.getHeight()); };
+    if (mode == Mode::window) return centred (compact ? 70.0f : 84.0f);
+    if (mode == Mode::toggle)   return centred (compact ? 54.0f : 60.0f).withTrimmedBottom (theme::keyDepth);
     if (mode == Mode::segments)
     {
         // each key as wide as its longest name needs (condensed caps are about half an em wide)
         int longest = 1;
         for (auto& n : segmentNames) longest = juce::jmax (longest, n.length());
         const float px = compact ? 10.5f : 11.5f;
-        const float need = juce::jmax (22.0f, (float) longest * px * 0.58f + 12.0f);
-        const float w = juce::jmin (b.getWidth(), need * (float) segmentNames.size());
-        return b.withWidth (w).withTrimmedBottom (theme::keyDepth);
+        const float need = juce::jmax (26.0f, (float) longest * px * 0.58f + 20.0f);   // room on both sides of the name
+        return centred (need * (float) segmentNames.size()).withTrimmedBottom (theme::keyDepth);
     }
     return b;
+}
+
+juce::Rectangle<float> ValueText::editArea() const
+{
+    // typing: a window over the number. Under a knob the number line is thin, so the window is a full-height
+    // one (as tall as the other value windows) sitting on the cell's bottom edge; it may cover the lowest dots
+    if (mode != Mode::knob && mode != Mode::fader) return controlArea();
+    const auto a = controlArea();
+    const float h = valueH();
+    return juce::Rectangle<float> (juce::jmin (a.getWidth(), compact ? 64.0f : 74.0f), h)
+               .withCentre ({ a.getCentreX(), (float) getHeight() - h * 0.5f });
 }
 
 int ValueText::currentIndex() const
@@ -92,9 +127,17 @@ void ValueText::paint (juce::Graphics& g)
 
     g.setColour (Pal::dim);
     g.setFont (font (compact ? 10.5f : 11.5f).withExtraKerningFactor (0.1f));
-    g.drawText (label.toUpperCase(), b.removeFromTop (labelH()), juce::Justification::centredLeft, false);
+    g.drawText (label.toUpperCase(), b.removeFromTop (labelH()), juce::Justification::centred, false);
 
-    if (editor != nullptr) { theme::drawWindow (g, controlArea(), true); return; }
+    if (editor != nullptr)
+    {
+        if (mode == Mode::knob)
+            theme::drawKnob (g, knobCentre(), knobRadius(), param.getValue(), true);
+        if (mode == Mode::fader)
+            theme::drawVFader (g, getWidth() * 0.5f, faderTop(), faderBottom(), param.getValue(), param.getParameterID().hashCode());
+        theme::drawWindow (g, editArea(), true);
+        return;
+    }
 
     const auto area = controlArea();
     const float off = modIndex >= 0 ? juce::jlimit (-1.0f, 1.0f, proc.getModOffset (modIndex)) : 0.0f;
@@ -122,6 +165,38 @@ void ValueText::paint (juce::Graphics& g)
             theme::drawGlowText (g, segmentNames[i], r.translated (0.0f, in ? theme::keyDepth - 1.0f : 0.0f), juce::Justification::centred,
                                  in ? (dimmed ? theme::amberOff : theme::amber) : theme::keyText.withAlpha (dimmed ? 0.5f : 0.9f), in && ! dimmed ? 0.8f : 0.0f);
         }
+    }
+    else if (mode == Mode::knob || mode == Mode::fader)
+    {
+        // the knob; the number under it: dim at the default, bright when set, glowing when modulated.
+        // Modulated, an arc runs from the set value to where the modulation pushes it right now
+        const float base = param.getValue();
+        const bool atDefault = std::abs (base - param.getDefaultValue()) < 0.0005f;
+        const float now = juce::jlimit (0.0f, 1.0f, base + off);
+        if (mode == Mode::fader)
+            theme::drawVFader (g, getWidth() * 0.5f, faderTop(), faderBottom(), base, param.getParameterID().hashCode(),
+                               off != 0.0f && ! dimmed ? base : -1.0f, off != 0.0f && ! dimmed ? now : -1.0f);
+        else
+            theme::drawKnob (g, knobCentre(), knobRadius(), dimmed ? base : now, ! atDefault && ! dimmed,
+                             off != 0.0f && ! dimmed ? base : -1.0f, off != 0.0f && ! dimmed ? now : -1.0f);
+        if (mode == Mode::knob && (dragging || isMouseOver()))
+        {
+            g.setColour (theme::amber.withAlpha (0.12f));
+            g.drawEllipse (juce::Rectangle<float> (knobRadius() * 2.0f + 2.0f, knobRadius() * 2.0f + 2.0f).withCentre (knobCentre()), 1.0f);
+        }
+        const auto colour = dimmed ? theme::amberOff : (atDefault && off == 0.0f ? theme::amberDim : theme::amber);
+        const float glow = dimmed || (atDefault && off == 0.0f) ? 0.0f : (off != 0.0f ? 1.4f : 0.9f);
+        const auto text = param.getCurrentValueAsText();
+        const auto textArea = area.reduced (1.0f, 0.0f);
+        float px = compact ? 12.5f : 14.0f;
+        for (; px > 9.0f; px -= 0.5f)
+        {
+            juce::GlyphArrangement ga;
+            ga.addLineOfText (valueFont (px), text, 0.0f, 0.0f);
+            if (ga.getBoundingBox (0, -1, true).getWidth() <= textArea.getWidth()) break;
+        }
+        g.setFont (valueFont (px));
+        theme::drawGlowText (g, text, textArea, juce::Justification::centred, colour, glow);
     }
     else
     {
@@ -240,7 +315,7 @@ bool ValueText::canPasteValue() const
     const auto lines = juce::StringArray::fromLines (juce::SystemClipboard::getTextFromClipboard());
     if (lines.size() < 3 || lines[0] != clipTag) return false;
     if (lines[1] == bareID (param.getParameterID())) return true;
-    if (mode != Mode::window) return false;   // switches take only their own kind
+    if (mode != Mode::window && mode != Mode::knob && mode != Mode::fader) return false;   // switches take only their own kind
     return unitKind (lines[2]) == unitKind (param.getCurrentValueAsText());
 }
 
@@ -301,7 +376,7 @@ void ValueText::showMenu()
 
 void ValueText::resized()
 {
-    if (editor != nullptr) editor->setBounds (controlArea().reduced (2.0f).toNearestInt());
+    if (editor != nullptr) editor->setBounds (editArea().reduced (1.0f, 1.0f).toNearestInt());
 }
 
 void ValueText::mouseDown (const juce::MouseEvent& e)
@@ -348,7 +423,9 @@ void ValueText::mouseDrag (const juce::MouseEvent& e)
 
     const float dy = e.position.y - lastY;
     lastY = e.position.y;
-    const float sens = e.mods.isShiftDown() ? 0.0006f : 0.005f;
+    // a fader's cap follows the mouse; knobs and windows: 200 px for the whole range
+    const float travel = mode == Mode::fader ? juce::jmax (20.0f, faderBottom() - faderTop()) : 200.0f;
+    const float sens = e.mods.isShiftDown() ? 0.0006f : 1.0f / travel;
     dragNorm = juce::jlimit (0.0f, 1.0f, dragNorm - dy * sens);
     attachment.setValueAsPartOfGesture (param.convertFrom0to1 (dragNorm));
 }
@@ -384,13 +461,14 @@ void ValueText::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhee
 void ValueText::showEditor()
 {
     editor = std::make_unique<juce::TextEditor>();
-    editor->setFont (valueFont (compact ? 13.0f : 16.0f));
+    editor->setFont (valueFont (mode == Mode::knob || mode == Mode::fader ? (compact ? 12.5f : 14.0f) : (compact ? 13.0f : 16.0f)));
     editor->setColour (juce::TextEditor::backgroundColourId, juce::Colours::transparentBlack);
     editor->setColour (juce::TextEditor::textColourId, theme::amber);
     editor->setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
     editor->setColour (juce::TextEditor::focusedOutlineColourId, juce::Colours::transparentBlack);
     editor->setIndents (4, 0);
-    editor->setJustification (juce::Justification::centredLeft);
+    editor->setBorder ({});   // no extra frame inside the window: the text needs all of its height
+    editor->setJustification (mode == Mode::knob || mode == Mode::fader ? juce::Justification::centred : juce::Justification::centredLeft);
     editor->setColour (juce::TextEditor::highlightColourId, Pal::accent.withAlpha (0.35f));
     editor->setColour (juce::CaretComponent::caretColourId, Pal::accent);
     editor->setText (param.getCurrentValueAsText(), false);
@@ -429,7 +507,7 @@ void ValueText::closeEditor (bool apply)
 //==============================================================================
 WaveformView::WaveformView (GlimtProcessor& p, int slotIndex) : proc (p), slot (slotIndex)
 {
-    const char* ids[] = { ParamIDs::start, ParamIDs::end, ParamIDs::loopStart, ParamIDs::loopEnd, ParamIDs::scanPos };
+    const char* ids[] = { ParamIDs::start, ParamIDs::end, ParamIDs::loopStart, ParamIDs::loopEnd, ParamIDs::scanPos, ParamIDs::scanRange };
     for (size_t i = 0; i < handles.size(); ++i)
     {
         auto& h = handles[i];
@@ -437,6 +515,8 @@ WaveformView::WaveformView (GlimtProcessor& p, int slotIndex) : proc (p), slot (
         h.top = i >= 2;
         h.attachment = std::make_unique<juce::ParameterAttachment> (*h.param, [this] (float) { repaint(); }, &proc.undoManager);
     }
+    modPos   = proc.modTargetIndex (slotParamID (slot, ParamIDs::scanPos));
+    modRange = proc.modTargetIndex (slotParamID (slot, ParamIDs::scanRange));
 }
 
 void WaveformView::setSample (glimt::SamplePtr s)
@@ -714,6 +794,12 @@ void WaveformView::paint (juce::Graphics& g)
 }
 
 // Scan: the centre (P), how far the LFO reaches around it, and where random centres can land.
+float WaveformView::scanCentre() const
+{
+    const float s = juce::jmin (valueOf (hStart), valueOf (hEnd)), e = juce::jmax (valueOf (hStart), valueOf (hEnd));
+    return juce::jlimit (s, e, valueOf (hScanPos));
+}
+
 void WaveformView::drawScan (juce::Graphics& g, const glimt::EngineParams& p)
 {
     const float H = (float) getHeight();
@@ -722,8 +808,32 @@ void WaveformView::drawScan (juce::Graphics& g, const glimt::EngineParams& p)
     const float half = p.scanRange * 0.5f;
     const float x0 = xFor (juce::jmax (s, centre - half)), x1 = xFor (juce::jmin (e, centre + half));
 
-    g.setColour (Pal::accent.withAlpha (0.10f));
-    g.fillRect (x0, 0.0f, x1 - x0, H);
+    // where the window is right now, with modulation: it glows; the dashed box and its handles stay where they are set
+    const float offPos = modOffset (modPos), offRange = modOffset (modRange);
+    const bool modulated = offPos != 0.0f || offRange != 0.0f;
+    const float mCentre = juce::jlimit (s, e, juce::jlimit (0.0f, 1.0f, p.scanPos + offPos));
+    const float mHalf = juce::jlimit (0.0f, 1.0f, p.scanRange + offRange) * 0.5f;
+    const float m0 = xFor (juce::jmax (s, mCentre - mHalf)), m1 = xFor (juce::jmin (e, mCentre + mHalf));
+
+    if (modulated)
+    {
+        g.setColour (Pal::accent.withAlpha (0.13f));
+        g.fillRect (m0, 0.0f, m1 - m0, H);
+        for (float x : { m0, m1 })
+        {
+            g.setColour (Pal::accent.withAlpha (0.25f));
+            g.fillRect (x - 2.5f, 0.0f, 5.0f, H);
+            g.setColour (Pal::accent.withAlpha (0.9f));
+            g.fillRect (x - 0.6f, 0.0f, 1.2f, H);
+        }
+        g.setColour (Pal::accent.withAlpha (0.35f));
+        g.fillRect (xFor (mCentre) - 0.5f, 0.0f, 1.0f, H);   // the centre, now
+    }
+    else
+    {
+        g.setColour (Pal::accent.withAlpha (0.10f));
+        g.fillRect (x0, 0.0f, x1 - x0, H);
+    }
 
     juce::Path box;
     box.addRectangle (x0, 0.5f, x1 - x0, H - 1.0f);
@@ -732,6 +842,19 @@ void WaveformView::drawScan (juce::Graphics& g, const glimt::EngineParams& p)
     juce::PathStrokeType (1.0f).createDashedStroke (dashed, box, dashes, 2);
     g.setColour (Pal::accent.withAlpha (0.5f));
     g.fillPath (dashed);
+
+    // grips in the middle of the two edges: drag them to set Range
+    for (float x : { x0, x1 })
+    {
+        const auto grip = juce::Rectangle<float> (5.0f, 22.0f).withCentre ({ x, H * 0.5f });
+        g.setColour (juce::Colours::black.withAlpha (0.6f));
+        g.fillRoundedRectangle (grip.expanded (1.0f), 2.0f);
+        g.setColour (Pal::accent.withAlpha (dragging == hScanRange ? 1.0f : 0.8f));
+        g.fillRoundedRectangle (grip, 1.5f);
+        g.setColour (juce::Colours::black.withAlpha (0.5f));
+        for (float dy : { -4.0f, 0.0f, 4.0f })
+            g.fillRect (grip.getX() + 1.0f, grip.getCentreY() + dy - 0.5f, grip.getWidth() - 2.0f, 1.0f);
+    }
 
     if (raw (ParamIDs::scanIntro) > 0.5f)
     {
@@ -792,6 +915,20 @@ int WaveformView::handleAt (juce::Point<float> p) const
     const bool scan = raw (ParamIDs::playMode) > 0.5f;
     const bool loopOn = raw (ParamIDs::loopOn) > 0.5f && ! scan;
     const bool wantTop = p.y < (float) getHeight() * 0.5f;
+
+    if (scan)
+    {
+        // the Range grips, in the middle of the window's edges (P is at the top, S / E at the bottom)
+        const float H = (float) getHeight();
+        if (p.y > H * 0.3f && p.y < H * 0.7f)
+        {
+            const float s = juce::jmin (valueOf (hStart), valueOf (hEnd)), e = juce::jmax (valueOf (hStart), valueOf (hEnd));
+            const float c = scanCentre(), half = valueOf (hScanRange) * 0.5f;
+            for (float x : { xFor (juce::jmax (s, c - half)), xFor (juce::jmin (e, c + half)) })
+                if (std::abs (p.x - x) < 7.0f) return hScanRange;
+        }
+    }
+
     int best = -1, fallback = -1;
     float bestD = 10.0f, fallbackD = 10.0f;
 
@@ -822,6 +959,14 @@ void WaveformView::mouseDown (const juce::MouseEvent& e)
 void WaveformView::mouseDrag (const juce::MouseEvent& e)
 {
     if (dragging < 0) return;
+
+    if (dragging == hScanRange)
+    {
+        // Range: twice the distance from the centre to the mouse (on the whole sample, like Position)
+        const float v = juce::jlimit (0.0f, 1.0f, e.position.x / (float) juce::jmax (1, waveW() - 1));
+        handles[(size_t) hScanRange].attachment->setValueAsPartOfGesture (juce::jlimit (0.0f, 1.0f, 2.0f * std::abs (v - scanCentre())));
+        return;
+    }
 
     if (dragging == hScanPos)
     {
@@ -870,7 +1015,8 @@ void WaveformView::tick()
     const float hash = raw (ParamIDs::loopOn) * 1.0f + raw (ParamIDs::loopMode) * 2.0f
                      + raw (ParamIDs::reverse) * 4.0f + raw (ParamIDs::xfade) * 8.0f
                      + raw (ParamIDs::playMode) * 16.0f + raw (ParamIDs::scanRange) * 32.0f
-                     + raw (ParamIDs::scanRnd) * 64.0f + raw (ParamIDs::scanIntro) * 128.0f;
+                     + raw (ParamIDs::scanRnd) * 64.0f + raw (ParamIDs::scanIntro) * 128.0f
+                     + modOffset (modPos) * 256.0f + modOffset (modRange) * 512.0f;
 
     if (pos != playPos || hash != lastHash)
     {
@@ -1083,6 +1229,7 @@ SlotPage::SlotPage (GlimtProcessor& p, int slotIndex)
                      &add (ParamIDs::gain, "Volume"),  &add (ParamIDs::pan, "Pan") })
     {
         v->setCompact (true);
+        v->noKnob();
         strip.push_back (v);
     }
 
@@ -1100,7 +1247,8 @@ SlotPage::SlotPage (GlimtProcessor& p, int slotIndex)
     blendValue = groups.back().items[1];
     envGroup = (int) groups.size();
     groups.push_back ({ "Envelope",   { &add (ParamIDs::attack, "Attack"),  &add (ParamIDs::decay, "Decay"),
-                                        &add (ParamIDs::sustain, "Sustain"), &add (ParamIDs::release, "Release") }, 0, 2, 2, {}, true });
+                                        &add (ParamIDs::sustain, "Sustain"), &add (ParamIDs::release, "Release") }, 0, 2, 4, {}, true });
+    for (auto* v : groups.back().items) v->setFader();   // A D S R as four faders in a row: the shape of the envelope at a glance
     groups.push_back ({ "Filter",     { &add (ParamIDs::filter, "Type"),    &add (ParamIDs::cutoff, "Cutoff"),
                                         &add (ParamIDs::reso, "Reso") }, 0, 3, 2, {}, true });
 
@@ -1142,6 +1290,10 @@ void SlotPage::paint (juce::Graphics& g)
 {
     theme::drawBezel (g, waveBezel.toFloat());
 
+    // each group sits in its own shallow tray, its plate on top
+    for (size_t i = 0; i < groups.size(); ++i)
+        if (groups[i].visible)
+            theme::drawTray (g, groups[i].area.toFloat().expanded (2.0f, 0.0f).withTrimmedTop (20.0f));
     for (size_t i = 0; i < groups.size(); ++i)
         if (groups[i].visible)
             theme::drawPlate (g, groups[i].area.withHeight (24).toFloat(), groups[i].title);
@@ -1178,18 +1330,22 @@ void SlotPage::resized()
     auto top = area.removeFromTop (stripH);
     for (int i = (int) strip.size() - 1; i >= 0; --i)
     {
-        strip[(size_t) i]->setBounds (top.removeFromRight (86).withTrimmedTop (2));
-        top.removeFromRight (6);
+        // Keys / Play keys are wider than the Volume / Pan windows: size the cells so the gaps between them look even
+        strip[(size_t) i]->setBounds (top.removeFromRight (i < 2 ? 90 : 72).withTrimmedTop (2));
+        top.removeFromRight (12);
     }
 
     area.removeFromTop (8);
-    waveBezel = area.removeFromTop (204);
+    waveBezel = area.removeFromTop (158);
     waveform.setBounds (waveBezel.reduced (8));
     area.removeFromTop (14);
 
-    // first row: the main groups, big (Scan takes a double width); second row: five smaller groups
+    // first row: the main groups, big (Scan takes a double width); second row: five smaller groups.
+    // Each group: its plate, then a tray with two rows of knobs (label, knob, number)
     const int gap = 22;
-    const int row0H = 136, row1H = 124, rowGap = 16;
+    const int pad = 8;   // empty tray under the last row of numbers
+    const int cellGap = 8;   // between the two rows of cells in a group: a number, then air, then the next label
+    const int row0H = 32 + 2 * 82 + cellGap + pad, row1H = 32 + 2 * 77 + cellGap + pad, rowGap = 10;
     for (int row = 0; row < 2; ++row)
     {
         int units = 0, count = 0;
@@ -1197,10 +1353,21 @@ void SlotPage::resized()
         if (count == 0) continue;
         const float unitW = (float) (area.getWidth() - gap * (units - 1)) / (float) units;
         float x = (float) area.getX();
+        // first row: fixed widths, so the envelope's four faders get cells as wide as RELEASE needs
+        // (the rest of the row is shared out; Scan, with five columns, takes the most)
+        const bool scanShown = groups[(size_t) scanGroup].visible;
+        auto rowZeroWidth = [&] (const Group& grp)
+        {
+            const int envW = 240, room = area.getWidth() - gap * 3 - envW;
+            if (&grp == &groups[(size_t) envGroup]) return envW;
+            // Scan: five columns of 62; Pitch: two of 70; Filter gets the rest (its three Type keys need ~100)
+            if (scanShown) return &grp == &groups[(size_t) scanGroup] ? 310 : (&grp == &groups[(size_t) envGroup + 1] ? room - 450 : 140);
+            return &grp == &groups[(size_t) envGroup + 1] ? room - 2 * (room / 3) : room / 3;   // Filter comes right after Envelope
+        };
         for (auto& grp : groups)
         {
             if (grp.row != row || ! grp.visible) continue;
-            const int w = (int) (unitW * (float) grp.weight + gap * (grp.weight - 1));
+            const int w = row == 0 ? rowZeroWidth (grp) : (int) (unitW * (float) grp.weight + gap * (grp.weight - 1));
             grp.area = { (int) x, area.getY() + (row == 0 ? 0 : row0H + rowGap), w, row == 0 ? row0H : row1H };
             x += (float) w + (float) gap;
         }
@@ -1216,12 +1383,15 @@ void SlotPage::resized()
             vu.setBounds (col.withHeight (juce::jmin (col.getHeight(), 84)).withSizeKeepingCentre (juce::jmin (col.getWidth(), 164), juce::jmin (col.getHeight(), 84)).withY (col.getY()));
             continue;
         }
-        const int cellW = col.getWidth() / grp.cols, cellH = grp.row == 0 ? 46 : 40;
+        // a knob cell: label, knob with its dots, the number under it (82 px; 77 in the second row, where the labels are smaller)
+        int cellH = grp.row == 0 ? 82 : 77;
+        if (&grp == &groups[(size_t) envGroup]) cellH = 2 * cellH + cellGap;   // the faders take both rows
+        const int cellW = col.getWidth() / grp.cols;
         for (size_t k = 0; k < grp.items.size(); ++k)
         {
             const int cx = col.getX() + (int) (k % (size_t) grp.cols) * cellW;
-            const int cy = col.getY() + (int) (k / (size_t) grp.cols) * (cellH + 6);
-            grp.items[k]->setBounds (cx, cy, cellW - 6, cellH);
+            const int cy = col.getY() + (int) (k / (size_t) grp.cols) * (cellH + cellGap);
+            grp.items[k]->setBounds (cx + 2, cy, cellW - 4, cellH);
         }
     }
 }
@@ -1362,6 +1532,7 @@ void SlotTab::paint (juce::Graphics& g)
 
     // M and S side by side at the start of the key: mute (red letter) and solo (muted green, like an
     // old pilot lamp: it can't be mistaken for the amber letter of a slot that sounds)
+    face.removeFromLeft (buttonInset);
     auto mArea = face.removeFromLeft (buttonW);
     auto sArea = face.removeFromLeft (buttonW);
     const int solo = proc.getSoloSlot();
@@ -1430,9 +1601,9 @@ void SlotTab::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
-    if (e.position.x < 2.0f * buttonW + 1.0f)
+    if (e.position.x < buttonInset + 2.0f * buttonW + 1.0f)
     {
-        if (e.position.x < buttonW)
+        if (e.position.x < buttonInset + buttonW)
         {
             // M: mute
             const bool on = proc.apvts.getRawParameterValue (slotParamID (slot, ParamIDs::slotOn))->load() > 0.5f;
@@ -1493,27 +1664,10 @@ void ModRowComp::paint (juce::Graphics& g)
     g.setColour (juce::Colours::white.withAlpha (0.04f));
     g.fillRect (0, getHeight(), getWidth(), 1);
 
-    // amount: a recessed slot with a glowing bar from the middle, a fader knob, and the number
+    // amount: a horizontal fader, zero in the middle (right +, left -), and the number
     auto a = amountArea().toFloat();
-    auto slotR = juce::Rectangle<float> (a.getX(), a.getCentreY() - 7.0f, 160.0f, 14.0f);
-    theme::drawWindow (g, slotR);
-    const float mid = slotR.getCentreX(), half = 76.0f;
-    const float x1 = mid + info.amount * half;
-    g.setColour (theme::amber.withAlpha (0.25f));
-    g.fillRect (juce::jmin (mid, x1), slotR.getCentreY() - 3.0f, std::abs (x1 - mid), 6.0f);
-    g.setColour (theme::amber);
-    g.fillRect (juce::jmin (mid, x1), slotR.getCentreY() - 2.0f, std::abs (x1 - mid), 4.0f);
-    g.setColour (theme::amber.withAlpha (0.5f));
-    g.fillRect (mid - 0.5f, slotR.getY() + 2.0f, 1.0f, slotR.getHeight() - 4.0f);
-
-    auto knob = juce::Rectangle<float> (12.0f, 18.0f).withCentre ({ x1, slotR.getCentreY() - 2.0f });
-    theme::drawKey (g, knob, false, false, 2.0f, 300 + info.row * 17);
-    g.setColour (juce::Colours::black.withAlpha (0.7f));
-    g.fillRect (knob.getCentreX() - 0.5f, knob.getY() + 4.0f, 1.0f, knob.getHeight() - 8.0f);
-    g.setColour (juce::Colours::white.withAlpha (0.15f));
-    g.fillRect (knob.getCentreX() + 0.5f, knob.getY() + 4.0f, 1.0f, knob.getHeight() - 8.0f);
-
-    auto num = juce::Rectangle<float> (slotR.getRight() + 10.0f, a.getCentreY() - 11.0f, 60.0f, 22.0f);
+    theme::drawHFader (g, faderLeft, faderRight, a.getCentreY(), info.amount, (int) (reinterpret_cast<juce::pointer_sized_int> (this) >> 4));   // each row its own patch of bakelite
+    auto num = juce::Rectangle<float> (faderRight + 14.0f, a.getCentreY() - 11.0f, 60.0f, 22.0f);
     theme::drawWindow (g, num);
     g.setFont (valueFont (14.0f));
     theme::drawGlowText (g, (info.amount >= 0 ? "+" : "") + juce::String (juce::roundToInt (info.amount * 100.0f)) + " %",
@@ -1531,7 +1685,8 @@ void ModRowComp::mouseDown (const juce::MouseEvent& e)
 void ModRowComp::mouseDrag (const juce::MouseEvent& e)
 {
     if (! amountArea().contains (e.getMouseDownPosition())) return;
-    const float sens = e.mods.isShiftDown() ? 0.001f : 0.006f;
+    // the cap follows the mouse along the fader (2 = the whole -100..+100 % travel)
+    const float sens = e.mods.isShiftDown() ? 0.001f : 2.0f / (faderRight - faderLeft);
     info.amount = juce::jlimit (-1.0f, 1.0f, dragStart + (float) (e.getDistanceFromDragStartX() - e.getDistanceFromDragStartY()) * sens);
     push();
 }
@@ -1640,6 +1795,12 @@ void LfoPage::refresh()
 
 void LfoPage::paint (juce::Graphics& g)
 {
+    // trays: one under each LFO, one under the table
+    for (int i = 0; i < glimt::numLfos; ++i)
+        theme::drawTray (g, panels[(size_t) i].toFloat().expanded (2.0f, 0.0f).withTrimmedTop (20.0f));
+    theme::drawTray (g, juce::Rectangle<float> ((float) tableHeader.getX() - 2.0f, (float) tableHeader.getY() + 20.0f,
+                                                (float) tableHeader.getWidth() + 4.0f, (float) (getHeight() - tableHeader.getY() - 22)));
+
     for (int i = 0; i < glimt::numLfos; ++i)
     {
         const auto panel = panels[(size_t) i];
@@ -1685,7 +1846,7 @@ void LfoPage::paint (juce::Graphics& g)
     auto cols = tableHeader.withTrimmedTop (28).withHeight (14);
     g.setFont (font (10.0f).withExtraKerningFactor (0.1f));
     g.setColour (Pal::dim);
-    g.drawText ("SOURCE", cols.withX (cols.getX() + 4).withWidth (118), juce::Justification::centredLeft, false);
+    g.drawText ("SOURCE", cols.withX (cols.getX() + 4).withWidth (118), juce::Justification::centredLeft, false);   // (the rows start at the same x)
     g.drawText ("TARGET  (right-click any value to add one)", cols.withX (cols.getX() + 132).withWidth (300), juce::Justification::centredLeft, false);
     g.drawText ("AMOUNT", cols.withX (cols.getX() + 4 + 402).withWidth (170), juce::Justification::centredLeft, false);
 
@@ -1703,7 +1864,7 @@ void LfoPage::resized()
     auto area = getLocalBounds();
     area.removeFromTop (SlotPage::stripH + 8);
 
-    auto lfoRow = area.removeFromTop (186);
+    auto lfoRow = area.removeFromTop (194);
     const int gap = 22;
     const int colW = (lfoRow.getWidth() - gap * (glimt::numLfos - 1)) / glimt::numLfos;
     for (int i = 0; i < glimt::numLfos; ++i)
@@ -1711,12 +1872,17 @@ void LfoPage::resized()
         auto col = juce::Rectangle<int> (lfoRow.getX() + i * (colW + gap), lfoRow.getY(), colW, lfoRow.getHeight());
         panels[(size_t) i] = col;
         col.removeFromTop (32 + 58 + 8);
-        const int cellW = col.getWidth() / 3, cellH = 40;
         auto& lv = lfoValues[(size_t) i];
-        // Shape | Sync | Retrig / Rate | Division
-        const juce::Point<int> cells[] = { { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 }, { 2, 0 } };
-        for (int k = 0; k < 5; ++k)
-            lv[(size_t) k]->setBounds (col.getX() + cells[k].x * cellW, col.getY() + cells[k].y * (cellH + 4), cellW - 6, cellH);
+        // left: the Rate knob (Division in its place when synced); right: Shape over Hz/Sync and Retrig
+        auto left = col.removeFromLeft (74);
+        lv[2]->setBounds (left.withHeight (77));
+        lv[3]->setBounds (left.withHeight (77));
+        auto right = col.reduced (4, 0);
+        lv[0]->setBounds (right.removeFromTop (46));
+        right.removeFromTop (2);
+        auto bottom = right.withHeight (46);
+        lv[1]->setBounds (bottom.removeFromLeft (bottom.getWidth() / 2));
+        lv[4]->setBounds (bottom);
     }
 
     area.removeFromTop (10);
@@ -1740,12 +1906,12 @@ void LfoPage::tick()
         const int shape = (int) proc.apvts.getRawParameterValue (lfoParamID (i, ParamIDs::lfoShape))->load();
         if (shape != lastShapes[(size_t) i]) { lastShapes[(size_t) i] = shape; repaint (panels[(size_t) i]); }
     }
-    // Rate is used when Sync is off, Division when it is on
+    // one knob: Rate when Sync is off, Division (note values) when it is on
     for (int i = 0; i < glimt::numLfos; ++i)
     {
         const bool sync = proc.apvts.getRawParameterValue (lfoParamID (i, ParamIDs::lfoSync))->load() > 0.5f;
-        lfoValues[(size_t) i][2]->setDimmed (sync);
-        lfoValues[(size_t) i][3]->setDimmed (! sync);
+        lfoValues[(size_t) i][2]->setVisible (! sync);
+        lfoValues[(size_t) i][3]->setVisible (sync);
     }
 }
 

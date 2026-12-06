@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 
-project(Glimt VERSION 1.1.2)
+project(Glimt VERSION 1.2.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -56,6 +56,7 @@ set(GLIMT_RESOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/wood_r.jpg
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/keys.jpg
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/rubber.jpg
+    ${CMAKE_CURRENT_SOURCE_DIR}/Resources/bakelite.jpg
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/plate.jpg
     ${CMAKE_CURRENT_SOURCE_DIR}/Resources/badge.jpg)
 # kept in the build folder, so replacing Resources/ with a new version doesn't throw them away

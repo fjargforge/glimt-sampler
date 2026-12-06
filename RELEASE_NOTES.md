@@ -1,7 +1,7 @@
-# Glimt 1.1.1
+# Glimt 1.1.2
 
 ## Fixed
-- In FL Studio, notes played from the computer keyboard stopped after clicking on Glimt: the plug-in kept the keyboard to itself. Glimt now only takes the keyboard while you type a value.
+- In FL Studio, notes played from the computer keyboard stopped after clicking anything in Glimt: its buttons took the keyboard away from the host. Now no button, switch or value takes the keyboard; Glimt only uses it while you type a value.
 
 ## New
 - **Solo.** Every slot key now has an **S** next to **M**. Press S (green) to hear that slot alone, and press it again to hear all slots. Solo is for listening only, so it isn't saved in presets or projects. The other slots fade out in a few milliseconds, without a click, and their keys dim.
@@ -12,7 +12,7 @@
 - **Sample names** on the slot keys use the panel's narrow font, so more of the name fits. Hover over a key to see the whole file name.
 
 ## Install
-Download `Glimt-1.1.1-macOS.zip` or `Glimt-1.1.1-Windows.zip` below, unzip it and copy `Glimt.vst3`:
+Download `Glimt-1.1.2-macOS.zip` or `Glimt-1.1.2-Windows.zip` below, unzip it and copy `Glimt.vst3`:
 - macOS: `~/Library/Audio/Plug-Ins/VST3/`
 - Windows: `C:\Program Files\Common Files\VST3\`
 

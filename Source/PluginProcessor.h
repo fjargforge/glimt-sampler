@@ -77,6 +77,7 @@ namespace ParamIDs
     inline constexpr const char* lfoRate   = "rate";
     inline constexpr const char* lfoDiv    = "div";
     inline constexpr const char* lfoRetrig = "retrig";
+    inline constexpr const char* lfoDepth  = "depth";    // how much of the LFO reaches its targets (all its rows at once)
 }
 
 inline juce::String lfoParamID (int lfo, const char* base) { return "lfo" + juce::String (lfo + 1) + "_" + base; }
@@ -253,7 +254,7 @@ private:
         PV filter, cutoff, reso, gain, velAmp, velFilter, fenvAmt, fenvAtt, fenvDec;
         PV drift, driftRate, unison, detune, spread;
     };
-    struct LfoPtrs { PV shape, sync, rate, div, retrig; };
+    struct LfoPtrs { PV shape, sync, rate, div, retrig, depth; };
 
     struct Slot
     {

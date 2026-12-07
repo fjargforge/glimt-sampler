@@ -261,6 +261,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout GlimtProcessor::createLayout
         layout.add (std::make_unique<AudioParameterInt> (ParameterID { id (ParamIDs::velHi), 1 }, n + "Velocity High", 1, 127, 127));
     }
 
+    // LFO depth (1.3): also last, for the same reason. 100 % = as before, so old projects and presets sound the same
+    for (int i = 0; i < glimt::numLfos; ++i)
+        layout.add (percentParam (lfoParamID (i, ParamIDs::lfoDepth), "LFO " + String (i + 1) + " Depth", 0.0f, 1.0f, 1.0f));
+
     return layout;
 }
 
@@ -393,6 +397,7 @@ GlimtProcessor::GlimtProcessor()
         l.rate = makePV (lfoParamID (i, ParamIDs::lfoRate));
         l.div = makePV (lfoParamID (i, ParamIDs::lfoDiv));
         l.retrig = makePV (lfoParamID (i, ParamIDs::lfoRetrig));
+        l.depth = makePV (lfoParamID (i, ParamIDs::lfoDepth));
         lfos[(size_t) i].restart();
     }
 
@@ -517,7 +522,9 @@ void GlimtProcessor::updateModulation (int start, int len, double bpm, bool lock
         auto& lfo = lfos[(size_t) i];
         if (st.sync && locked) lfo.lockTo (ppqStart + (start / sr) * (bpm / 60.0), st);
         else                   lfo.advance (len / sr, st, bpm);
-        src[i] = lfo.value (st.shape);
+        // Depth scales everything this LFO sends. It may itself be modulated (mod wheel -> depth, or another LFO):
+        // v() reads the offsets of the previous 32 samples, so even an LFO on its own depth is no loop
+        src[i] = lfo.value (st.shape) * juce::jlimit (0.0f, 1.0f, v (lp.depth));
     }
     src[glimt::srcModwheel] = modWheel.load();
     src[glimt::srcAftertouch] = aftertouch.load();

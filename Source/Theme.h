@@ -200,6 +200,35 @@ namespace theme
     // value: 0..1 over 270 degrees. arcFrom / arcTo (0..1): a glowing arc around it (modulation, or a bipolar amount)
     constexpr float knobDots = 7.5f;   // the scale of dots sits this far out from the knob's rim
 
+    // How brightly a scale mark at t (0..1) is lit by modulation running from 'from' to 'to':
+    // fully inside the range, fading out over a tenth beyond it (so the light moves smoothly, not in 10 % steps)
+    inline float markLight (float t, float from, float to)
+    {
+        if (from < 0.0f) return 0.0f;   // not modulated (a tiny range still lights the mark it sits on: no blinking as it passes zero)
+        const float lo = juce::jmin (from, to), hi = juce::jmax (from, to);
+        const float d = t < lo ? lo - t : (t > hi ? t - hi : 0.0f);
+        return juce::jlimit (0.0f, 1.0f, 1.0f - d / 0.1f);
+    }
+
+    // a small lamp: a warm halo, then the lit mark itself (drawn by the caller's shape) in amber
+    inline void drawLampHalo (juce::Graphics& g, juce::Rectangle<float> mark, float k, float spread)
+    {
+        if (k <= 0.0f) return;
+        const auto c = mark.getCentre();
+        const float r = juce::jmax (mark.getWidth(), mark.getHeight()) * 0.5f + spread;
+        juce::ColourGradient halo (amber.withAlpha (0.45f * k), c.x, c.y, amber.withAlpha (0.0f), c.x + r, c.y, true);
+        g.setGradientFill (halo);
+        if (mark.getWidth() > mark.getHeight() * 2.0f)   // a tick: a stretched glow
+            g.fillRoundedRectangle (mark.expanded (spread * 0.8f, spread * 0.6f), spread);
+        else
+            g.fillEllipse (juce::Rectangle<float> (r * 2.0f, r * 2.0f).withCentre (c));
+    }
+
+    inline juce::Colour markColour (float k)   // unlit engraving -> amber lamp
+    {
+        return juce::Colour (0xff968c7a).withAlpha (0.6f).interpolatedWith (amber, k);
+    }
+
     inline void drawKnob (juce::Graphics& g, juce::Point<float> c, float radius, float value, bool bright,
                           float arcFrom = -1.0f, float arcTo = -1.0f, bool dots = true)
     {
@@ -207,12 +236,22 @@ namespace theme
         auto pointAt = [&c] (float r, float a) { return juce::Point<float> (c.x + r * std::sin (a), c.y - r * std::cos (a)); };
         const float start = -span * 0.5f;   // angles measured from 12 o'clock
 
+        // the scale: dots that light up like lamps where modulation takes the value (arcFrom -> arcTo)
         if (dots)
             for (int i = 0; i <= 10; ++i)
             {
-                const auto p = pointAt (radius + knobDots, start + span * (float) i / 10.0f);
-                g.setColour (juce::Colour (0xff968c7a).withAlpha (0.6f));
-                g.fillEllipse (juce::Rectangle<float> (1.6f, 1.6f).withCentre (p));
+                const float t = (float) i / 10.0f;
+                const auto p = pointAt (radius + knobDots, start + span * t);
+                const auto dot = juce::Rectangle<float> (3.0f, 3.0f).withCentre (p);
+                const float k = markLight (t, arcFrom, arcTo);
+                drawLampHalo (g, dot, k, 4.0f);
+                g.setColour (markColour (k));
+                g.fillEllipse (dot);
+                if (k > 0.95f)
+                {
+                    g.setColour (juce::Colour (0xffffe2aa));   // the hot centre of a fully lit lamp
+                    g.fillEllipse (juce::Rectangle<float> (1.2f, 1.2f).withCentre (p));
+                }
             }
         juce::ignoreUnused (a0);
 
@@ -250,27 +289,24 @@ namespace theme
         g.setColour (juce::Colours::black.withAlpha (0.6f));
         g.drawEllipse (cap, 0.8f);
 
-        // modulation / amount arc, hugging the rim
-        if (arcFrom >= 0.0f && std::abs (arcTo - arcFrom) > 0.002f)
-        {
-            juce::Path arc;
-            const float r = radius + 1.6f;   // on the rim's edge, well inside the dots
-            arc.addCentredArc (c.x, c.y, r, r, 0.0f, start + span * juce::jmin (arcFrom, arcTo), start + span * juce::jmax (arcFrom, arcTo), true);
-            g.setColour (amber.withAlpha (0.25f));
-            g.strokePath (arc, juce::PathStrokeType (2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            g.setColour (amber);
-            g.strokePath (arc, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        }
-
-        // pointer
+        // pointer: while the value is modulated it glows like the lamps around it
         const float a = start + span * juce::jlimit (0.0f, 1.0f, value);
-        g.setColour (bright ? juce::Colour (0xffffc460) : juce::Colour (0xffd6a050));
-        g.drawLine (juce::Line<float> (pointAt (capR * 0.2f, a), pointAt (capR - 1.0f, a)), 1.8f);
+        const juce::Line<float> pointer (pointAt (capR * 0.2f, a), pointAt (capR - 1.0f, a));
+        const bool modulated = arcFrom >= 0.0f;
+        if (modulated)
+        {
+            g.setColour (amber.withAlpha (0.22f));
+            g.drawLine (pointer, 5.0f);
+            g.setColour (amber.withAlpha (0.35f));
+            g.drawLine (pointer, 3.2f);
+        }
+        g.setColour (modulated ? juce::Colour (0xffffd890) : (bright ? juce::Colour (0xffffc460) : juce::Colour (0xffd6a050)));
+        g.drawLine (pointer, 1.8f);
     }
 
     // A mixer fader cap: the bakelite photo, ribbed, lit from the top (vertical) or the left (horizontal),
     // with an amber line across its middle like the knob pointers
-    inline void drawFaderCap (juce::Graphics& g, juce::Rectangle<float> r, bool vertical, int seed)
+    inline void drawFaderCap (juce::Graphics& g, juce::Rectangle<float> r, bool vertical, int seed, bool glowing = false)
     {
         g.setColour (juce::Colours::black.withAlpha (0.5f));
         g.fillRoundedRectangle (r.translated (0.0f, 2.5f).expanded (1.0f), 3.0f);
@@ -307,49 +343,48 @@ namespace theme
                 g.drawLine (x + 0.8f, r.getY() + 3.0f, x + 0.8f, r.getBottom() - 3.0f, 0.6f);
             }
         }
-        g.setColour (juce::Colour (0xffffc460));
-        if (vertical) g.drawLine (r.getX() + 1.5f, r.getCentreY(), r.getRight() - 1.5f, r.getCentreY(), 1.6f);
-        else          g.drawLine (r.getCentreX(), r.getY() + 1.5f, r.getCentreX(), r.getBottom() - 1.5f, 1.6f);
+        const juce::Line<float> line = vertical ? juce::Line<float> (r.getX() + 1.5f, r.getCentreY(), r.getRight() - 1.5f, r.getCentreY())
+                                                : juce::Line<float> (r.getCentreX(), r.getY() + 1.5f, r.getCentreX(), r.getBottom() - 1.5f);
+        if (glowing)   // modulated: the line glows like the lit ticks
+        {
+            g.setColour (amber.withAlpha (0.3f));
+            g.drawLine (line, 4.0f);
+        }
+        g.setColour (glowing ? juce::Colour (0xffffd890) : juce::Colour (0xffffc460));
+        g.drawLine (line, 1.6f);
         g.setColour (juce::Colours::black.withAlpha (0.85f));
         g.drawRoundedRectangle (r, 2.5f, 0.8f);
     }
 
     // A vertical fader: the slot, an engraved scale on both sides, the cap at value (0..1).
-    // modFrom / modTo (0..1): the slot lights up inside between them (the cap stays where it is set, so it is easy to catch)
+    // modFrom / modTo (0..1): the ticks between them light up (the cap stays where it is set, so it is easy to catch)
     inline void drawVFader (juce::Graphics& g, float cx, float top, float bottom, float value, int seed,
                             float modFrom = -1.0f, float modTo = -1.0f)
     {
-        const auto tick = juce::Colour (0xff968c7a);
+        // the scale: ticks on both sides that light up like lamps where modulation takes the value
         for (int i = 0; i <= 10; ++i)
         {
-            const float y = bottom - (bottom - top) * (float) i / 10.0f;
+            const float t = (float) i / 10.0f;
+            const float y = bottom - (bottom - top) * t;
             const bool longTick = i % 5 == 0;
-            g.setColour (tick.withAlpha (longTick ? 0.75f : 0.45f));
+            const float k = markLight (t, modFrom, modTo);
             for (float side : { -1.0f, 1.0f })
-                g.drawLine (cx + side * 5.0f, y, cx + side * (longTick ? 9.5f : 7.8f), y, 0.8f);
+            {
+                const float x0 = cx + side * 4.5f, x1 = cx + side * (longTick ? 11.5f : 9.5f);
+                const auto mark = juce::Rectangle<float> (juce::jmin (x0, x1), y - 0.8f, std::abs (x1 - x0), 1.6f);
+                drawLampHalo (g, mark, k, 3.0f);
+                g.setColour (k > 0.0f ? markColour (k) : juce::Colour (0xff968c7a).withAlpha (longTick ? 0.75f : 0.5f));
+                g.fillRoundedRectangle (mark, 0.6f);
+            }
         }
         g.setColour (juce::Colour (0xff040403));
         g.fillRoundedRectangle (cx - 1.4f, top - 3.5f, 2.8f, bottom - top + 7.0f, 1.4f);
         g.setColour (juce::Colours::white.withAlpha (0.1f));
         g.drawHorizontalLine (juce::roundToInt (bottom + 3.5f), cx - 1.4f, cx + 1.4f);
 
-        if (modFrom >= 0.0f && std::abs (modTo - modFrom) > 0.002f)
-        {
-            // modulation: the slot glows from inside, from the cap to where the sound is right now
-            const float y0 = bottom - (bottom - top) * juce::jlimit (0.0f, 1.0f, modFrom);
-            const float y1 = bottom - (bottom - top) * juce::jlimit (0.0f, 1.0f, modTo);
-            const float ya = juce::jmin (y0, y1), len = std::abs (y1 - y0);
-            g.setColour (amber.withAlpha (0.22f));                                       // the glow around the lit slot
-            g.fillRoundedRectangle (cx - 3.2f, ya - 1.5f, 6.4f, len + 3.0f, 3.2f);
-            g.setColour (amber.withAlpha (0.9f));
-            g.fillRoundedRectangle (cx - 1.0f, ya, 2.0f, len, 1.0f);
-            g.setColour (amber.withAlpha (0.35f));
-            g.fillEllipse (juce::Rectangle<float> (8.0f, 8.0f).withCentre ({ cx, y1 }));   // a spark where it is now
-            g.setColour (juce::Colour (0xffffe0a8));
-            g.fillEllipse (juce::Rectangle<float> (3.0f, 3.0f).withCentre ({ cx, y1 }));
-        }
         const float y = bottom - (bottom - top) * juce::jlimit (0.0f, 1.0f, value);
-        drawFaderCap (g, juce::Rectangle<float> (23.0f, 14.0f).withCentre ({ cx, y }), true, seed);
+        drawFaderCap (g, juce::Rectangle<float> (23.0f, 14.0f).withCentre ({ cx, y }), true, seed,
+                      modFrom >= 0.0f);
     }
 
     // A horizontal bipolar fader (the modulation amount): zero in the middle, marked amber; amount -1..1

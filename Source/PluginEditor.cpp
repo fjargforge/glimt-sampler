@@ -177,7 +177,7 @@ void ValueText::paint (juce::Graphics& g)
             theme::drawVFader (g, getWidth() * 0.5f, faderTop(), faderBottom(), base, param.getParameterID().hashCode(),
                                off != 0.0f && ! dimmed ? base : -1.0f, off != 0.0f && ! dimmed ? now : -1.0f);
         else
-            theme::drawKnob (g, knobCentre(), knobRadius(), dimmed ? base : now, ! atDefault && ! dimmed,
+            theme::drawKnob (g, knobCentre(), knobRadius(), base, ! atDefault && ! dimmed,
                              off != 0.0f && ! dimmed ? base : -1.0f, off != 0.0f && ! dimmed ? now : -1.0f);
         if (mode == Mode::knob && (dragging || isMouseOver()))
         {
@@ -206,7 +206,8 @@ void ValueText::paint (juce::Graphics& g)
         const auto colour = dimmed ? theme::amberOff : (atDefault && off == 0.0f ? theme::amberDim : theme::amber);
         const float glow = dimmed || (atDefault && off == 0.0f) ? 0.0f : (off != 0.0f ? 1.4f : 0.9f);
         const auto text = param.getCurrentValueAsText();
-        const auto textArea = area.reduced (compact ? 6.0f : 8.0f, 0.0f).translated (0.0f, 1.0f);
+        // (a modulatable window carries its row of lamps at the bottom: the text sits 2 px higher)
+        const auto textArea = area.reduced (compact ? 6.0f : 8.0f, 0.0f).translated (0.0f, modIndex >= 0 ? -1.0f : 1.0f);
         float px = compact ? 14.0f : 17.0f;
         for (; px > 10.0f; px -= 0.5f)
         {
@@ -217,17 +218,34 @@ void ValueText::paint (juce::Graphics& g)
         g.setFont (valueFont (px));
         theme::drawGlowText (g, text, textArea, juce::Justification::centredLeft, colour, glow);
 
-        // modulated: a small glowing bar at the bottom of the window shows where it is pushed right now
-        if (off != 0.0f)
+        // a row of little lamps along the window's bottom edge: engraved when still, lit from where the value
+        // is set to where modulation takes it (Pan: the middle one marks C)
+        if (modIndex >= 0)
         {
-            const float barW = juce::jmin (56.0f, area.getWidth() - 16.0f);
-            const float x0 = area.getX() + 8.0f + barW * 0.5f, y = area.getBottom() - 3.0f;
-            g.setColour (theme::amber.withAlpha (0.25f));
-            g.fillRect (juce::jmin (x0, x0 + off * barW * 0.5f), y - 1.0f, std::abs (off) * barW * 0.5f, 4.0f);
-            g.setColour (theme::amber);
-            g.fillRect (juce::jmin (x0, x0 + off * barW * 0.5f), y, std::abs (off) * barW * 0.5f, 2.0f);
-            g.setColour (theme::amber.withAlpha (0.6f));
-            g.fillRect (x0 - 0.5f, y - 1.0f, 1.0f, 4.0f);
+            const auto pid = param.getParameterID();
+            const auto bare = pid.length() > 2 && pid[1] == '_' ? pid.substring (2) : pid;
+            const bool isGain = bare == ParamIDs::gain;
+            const bool bipolar = bare == ParamIDs::pan || isGain;   // the middle lamp is C for Pan, 0 dB for Volume
+            // Volume's range is -48..+12 dB: the row is drawn with 0 dB in the middle (cuts to the left, boosts to the right)
+            const float zero = isGain ? param.convertTo0to1 (0.0f) : 0.5f;
+            auto toRow = [isGain, zero] (float n)
+            {
+                if (! isGain) return n;
+                return n <= zero ? 0.5f * n / zero : 0.5f + 0.5f * (n - zero) / (1.0f - zero);
+            };
+            const float base = toRow (param.getValue()), now = toRow (juce::jlimit (0.0f, 1.0f, param.getValue() + off));
+            const float x0 = area.getX() + (compact ? 7.0f : 9.0f), x1 = area.getRight() - (compact ? 7.0f : 9.0f);
+            const float y = area.getBottom() - 3.6f;
+            for (int i = 0; i <= 10; ++i)
+            {
+                const float t = (float) i / 10.0f;
+                const auto dot = juce::Rectangle<float> (2.2f, 2.2f).withCentre ({ x0 + (x1 - x0) * t, y });
+                const float k = off != 0.0f && ! dimmed ? theme::markLight (t, base, now) : 0.0f;
+                theme::drawLampHalo (g, dot, k, 3.5f);
+                g.setColour (k > 0.0f ? theme::markColour (k)
+                                      : juce::Colour (0xff968c7a).withAlpha (bipolar && i == 5 ? 0.6f : 0.3f));
+                g.fillEllipse (dot);
+            }
         }
     }
 
@@ -253,7 +271,8 @@ void ValueText::tickMod()
 {
     const float off = modIndex >= 0 ? proc.getModOffset (modIndex) : 0.0f;
     const bool learning = proc.isLearning (param.getParameterID());
-    if (std::abs (off - lastOffset) > 0.002f || learning != lastLearning)
+    // also when modulation starts or stops exactly: the lamps and the glow switch on / off with it
+    if (std::abs (off - lastOffset) > 0.002f || (off == 0.0f) != (lastOffset == 0.0f) || learning != lastLearning)
     {
         lastOffset = off;
         lastLearning = learning;
@@ -790,7 +809,18 @@ void WaveformView::paint (juce::Graphics& g)
         g.fillRect (x - 0.5f, 0.0f, 1.5f, H);
     }
 
-    theme::drawGlass (g, b, 11);
+    // the glass over everything: rendered once at this size and pixel density, then just blitted
+    const float sc = juce::jmax (1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    const int gw = juce::roundToInt (b.getWidth() * sc), gh = juce::roundToInt (b.getHeight() * sc);
+    if (glassImage.getWidth() != gw || glassImage.getHeight() != gh || glassScale != sc)
+    {
+        glassImage = juce::Image (juce::Image::ARGB, juce::jmax (1, gw), juce::jmax (1, gh), true);
+        juce::Graphics gg (glassImage);
+        gg.addTransform (juce::AffineTransform::scale (sc));
+        theme::drawGlass (gg, b, 11);
+        glassScale = sc;
+    }
+    g.drawImageTransformed (glassImage, juce::AffineTransform::scale (1.0f / sc));
 }
 
 // Scan: the centre (P), how far the LFO reaches around it, and where random centres can land.
@@ -809,7 +839,7 @@ void WaveformView::drawScan (juce::Graphics& g, const glimt::EngineParams& p)
     const float x0 = xFor (juce::jmax (s, centre - half)), x1 = xFor (juce::jmin (e, centre + half));
 
     // where the window is right now, with modulation: it glows; the dashed box and its handles stay where they are set
-    const float offPos = modOffset (modPos), offRange = modOffset (modRange);
+    const float offPos = shownPos, offRange = shownRange;
     const bool modulated = offPos != 0.0f || offRange != 0.0f;
     const float mCentre = juce::jlimit (s, e, juce::jlimit (0.0f, 1.0f, p.scanPos + offPos));
     const float mHalf = juce::jlimit (0.0f, 1.0f, p.scanRange + offRange) * 0.5f;
@@ -1015,8 +1045,18 @@ void WaveformView::tick()
     const float hash = raw (ParamIDs::loopOn) * 1.0f + raw (ParamIDs::loopMode) * 2.0f
                      + raw (ParamIDs::reverse) * 4.0f + raw (ParamIDs::xfade) * 8.0f
                      + raw (ParamIDs::playMode) * 16.0f + raw (ParamIDs::scanRange) * 32.0f
-                     + raw (ParamIDs::scanRnd) * 64.0f + raw (ParamIDs::scanIntro) * 128.0f
-                     + modOffset (modPos) * 256.0f + modOffset (modRange) * 512.0f;
+                     + raw (ParamIDs::scanRnd) * 64.0f + raw (ParamIDs::scanIntro) * 128.0f;
+
+    // modulation of Position / Range: ease the drawn window toward where it really is (the audio thread
+    // reports it in steps, once per block), so it glides instead of jumping
+    bool moved = false;
+    for (auto [target, shown] : { std::pair<int, float*> { modPos, &shownPos }, std::pair<int, float*> { modRange, &shownRange } })
+    {
+        const float real = modOffset (target);
+        const float next = std::abs (real - *shown) < 0.0005f ? real : *shown + (real - *shown) * 0.35f;
+        if (next != *shown) { *shown = next; moved = true; }
+    }
+    if (moved && raw (ParamIDs::playMode) > 0.5f) repaint();
 
     if (pos != playPos || hash != lastHash)
     {
@@ -1751,6 +1791,7 @@ LfoPage::LfoPage (GlimtProcessor& p) : proc (p)
         lv[2] = &add (lfoParamID (i, ParamIDs::lfoRate), "Rate");
         lv[3] = &add (lfoParamID (i, ParamIDs::lfoDiv), "Division");
         lv[4] = &add (lfoParamID (i, ParamIDs::lfoRetrig), "Retrig");
+        lv[5] = &add (lfoParamID (i, ParamIDs::lfoDepth), "Depth");
         for (auto* v : lv) v->setCompact (true);
     }
 
@@ -1815,6 +1856,7 @@ void LfoPage::paint (juce::Graphics& g)
         theme::drawGrid (g, scr.reduced (4.0f), 24.0f, scr.getHeight() * 0.5f - 4.0f, 0.4f);
 
         const int shape = (int) proc.apvts.getRawParameterValue (lfoParamID (i, ParamIDs::lfoShape))->load();
+        const float depth = proc.apvts.getRawParameterValue (lfoParamID (i, ParamIDs::lfoDepth))->load();   // the curve as tall as Depth
         const auto area = scr.reduced (6.0f, 8.0f);
         const float rnd[] = { 0.3f, -0.6f, 0.8f, -0.1f, 0.5f, -0.9f, 0.2f, 0.7f };
         juce::Path p;
@@ -1834,7 +1876,7 @@ void LfoPage::paint (juce::Graphics& g)
                 default: v = std::sin (juce::MathConstants<float>::twoPi * ph); break;          // sine
             }
             const float px = area.getX() + area.getWidth() * (float) k / (float) n;
-            const float py = area.getCentreY() - v * area.getHeight() * 0.5f;
+            const float py = area.getCentreY() - v * depth * area.getHeight() * 0.5f;
             if (k == 0) p.startNewSubPath (px, py); else p.lineTo (px, py);
         }
         theme::strokeGlow (g, p, Pal::wave, 1.2f);
@@ -1864,7 +1906,7 @@ void LfoPage::resized()
     auto area = getLocalBounds();
     area.removeFromTop (SlotPage::stripH + 8);
 
-    auto lfoRow = area.removeFromTop (194);
+    auto lfoRow = area.removeFromTop (240);
     const int gap = 22;
     const int colW = (lfoRow.getWidth() - gap * (glimt::numLfos - 1)) / glimt::numLfos;
     for (int i = 0; i < glimt::numLfos; ++i)
@@ -1873,14 +1915,16 @@ void LfoPage::resized()
         panels[(size_t) i] = col;
         col.removeFromTop (32 + 58 + 8);
         auto& lv = lfoValues[(size_t) i];
-        // left: the Rate knob (Division in its place when synced); right: Shape over Hz/Sync and Retrig
-        auto left = col.removeFromLeft (74);
-        lv[2]->setBounds (left.withHeight (77));
-        lv[3]->setBounds (left.withHeight (77));
-        auto right = col.reduced (4, 0);
-        lv[0]->setBounds (right.removeFromTop (46));
-        right.removeFromTop (2);
-        auto bottom = right.withHeight (46);
+        // first row: the Rate knob (Division in its place when synced), the Depth knob, the Shape window;
+        // under them Hz/Sync and Retrig
+        auto top = col.removeFromTop (82);   // a knob cell: label, knob, dots, number
+        auto rate = top.removeFromLeft (top.getWidth() * 30 / 100);
+        lv[2]->setBounds (rate);
+        lv[3]->setBounds (rate);
+        lv[5]->setBounds (top.removeFromLeft (rate.getWidth()));
+        lv[0]->setBounds (top.reduced (2, 0).withHeight (46));
+        col.removeFromTop (6);
+        auto bottom = col.reduced (4, 0).withHeight (46);
         lv[1]->setBounds (bottom.removeFromLeft (bottom.getWidth() / 2));
         lv[4]->setBounds (bottom);
     }
@@ -1904,7 +1948,13 @@ void LfoPage::tick()
     for (int i = 0; i < glimt::numLfos; ++i)
     {
         const int shape = (int) proc.apvts.getRawParameterValue (lfoParamID (i, ParamIDs::lfoShape))->load();
-        if (shape != lastShapes[(size_t) i]) { lastShapes[(size_t) i] = shape; repaint (panels[(size_t) i]); }
+        const float depth = proc.apvts.getRawParameterValue (lfoParamID (i, ParamIDs::lfoDepth))->load();
+        if (shape != lastShapes[(size_t) i] || depth != lastDepths[(size_t) i])
+        {
+            lastShapes[(size_t) i] = shape;
+            lastDepths[(size_t) i] = depth;
+            repaint (panels[(size_t) i]);
+        }
     }
     // one knob: Rate when Sync is off, Division (note values) when it is on
     for (int i = 0; i < glimt::numLfos; ++i)
@@ -2057,7 +2107,9 @@ GlimtEditor::GlimtEditor (GlimtProcessor& p)
     proc.addChangeListener (this);
     selectSlot (proc.getSelectedSlot());
     keepKeyboardForHost (*this);
-    startTimerHz (30);
+    // the screens are updated on every refresh of the display, in step with it: a timer drifts against the
+    // display and now and then shows one frame twice and skips the next, which reads as a stutter
+    vblank = std::make_unique<juce::VBlankAttachment> (this, [this] { timerCallback(); });
     // a small screen: open at the biggest size that fits, whatever was saved
     float startScale = proc.getUiScale();
     if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
@@ -2095,6 +2147,7 @@ void GlimtEditor::showToneSettings()
 
 GlimtEditor::~GlimtEditor()
 {
+    vblank.reset();
     stopTimer();
     proc.removeChangeListener (this);
     tooltips.setLookAndFeel (nullptr);

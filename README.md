@@ -13,7 +13,10 @@ Drop a sound in, play it across the keyboard, loop it with a smooth crossfade or
 - **Loop** with a crossfade (X-fade) or ping-pong, plus **Reverse**. Start, End and the loop points are dragged on the wave and can snap to zero crossings.
 - **Scan**, a granular mode. An LFO moves the spot where grains are taken back and forth around a point P, and the pitch still follows the keys. With **Intro** the sample first plays normally, then slows down and freezes into grains at P.
 - **Shaping:** ADSR, a low-pass / high-pass filter with its own envelope, Drift (slow wander of pitch and level on every note) and Unison (up to 3 detuned copies spread in stereo).
-- **Modulation.** There are four LFOs (sine, triangle, saw, square, random, drift; in Hz or synced to the tempo). Sources also include the modwheel, aftertouch, and three per-note sources: velocity, key and random. Any continuous setting of any slot can be a target. Right-click a value and choose *Modulate with…*. The table on the LFO tab shows every route.
+- **Modulation.** There are four LFOs (sine, triangle, saw, square, random, drift; in Hz or synced to the tempo), each with a **Depth** knob that scales all its routes at once — put the modwheel on Depth to fade the movement in. Sources also include the modwheel, aftertouch, and three per-note sources: velocity, key and random. Any continuous setting of any slot can be a target. Right-click a value and choose *Modulate with…*. The table on the LFO tab shows every route.
+
+  ![LFO tab: four LFOs with Rate and Depth, and the modulation table](docs/screenshot-lfo.png)
+
 - **MIDI learn** on any value (right-click), pitch bend, sustain pedal, 16 voices per slot.
 - **Presets** store the sound settings and the sample paths of all four slots. *Init* is a blank start. When saving you can copy the samples next to the preset, so you can take it to another computer. If samples are moved, Glimt searches for them by name in your samples folder. You can also point to one file by hand, and the rest are found next to it.
 - Undo / Redo covers settings, loaded samples and preset changes.

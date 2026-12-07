@@ -144,6 +144,9 @@ private:
     std::vector<std::pair<float, float>> peaks;
     std::array<Handle, 6> handles; // start, end, loopStart, loopEnd, scanPos, scanRange
     int modPos = -1, modRange = -1; // modulation targets of Position and Range (for drawing where the window is now)
+    float shownPos = 0.0f, shownRange = 0.0f; // their offsets as drawn: eased toward the real ones every frame, so the window glides
+    juce::Image glassImage;         // the glass (dust, grain, sheen) drawn once and reused: it is costly and never changes
+    float glassScale = 0.0f;
     int dragging = -1;
     float playPos = -1.0f;
     int builtWidth = -1;
@@ -315,7 +318,8 @@ private:
     GlimtProcessor& proc;
     std::vector<std::unique_ptr<ValueText>> values;
     std::array<juce::Rectangle<int>, glimt::numLfos> panels;
-    std::array<std::array<ValueText*, 5>, glimt::numLfos> lfoValues {};
+    std::array<std::array<ValueText*, 6>, glimt::numLfos> lfoValues {};   // shape, sync, rate, division, retrig, depth
+    std::array<float, glimt::numLfos> lastDepths {};
     juce::Viewport viewport;
     juce::Component table;
     std::vector<std::unique_ptr<ModRowComp>> rows;
@@ -405,6 +409,7 @@ private:
     static constexpr float scales[numScales] = { 0.7f, 0.8f, 0.9f, 1.0f, 1.25f };
     static constexpr int sizeIndex[3] = { 1, 3, 4 };   // the SIZE keys: 80 / 100 / 125 %
     Rack rack;
+    std::unique_ptr<juce::VBlankAttachment> vblank;   // drives the screens in step with the display's refresh
     juce::TooltipWindow tooltips { nullptr, 700 };   // the hints on keys and buttons (its own little window)
     bool dragHover = false;
 

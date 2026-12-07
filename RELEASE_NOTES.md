@@ -1,17 +1,22 @@
-# Glimt 1.2.0
+# Glimt 1.3.0
 
-## New look
-- **Knobs.** Continuous settings (pitch, filter, Drift, Unison, LFO rate and so on) are now bakelite knobs with a dotted scale. The value is printed under each knob: dim at the default, bright once you change it. When a setting is modulated, an amber arc shows how far it moves. Notes, key and velocity ranges, Volume, Pan and switches stay as windows and buttons.
-- **Trays.** Every group of settings sits on its own recessed tray, so the sections read at a glance.
-- **Envelope faders.** Attack, Decay, Sustain and Release are four mixer faders in a row, so you see the shape of the envelope at a glance. The cap stays where you set it; when a stage is modulated, its slot glows from inside up to where the sound is now.
-- **LFO tab.** Each LFO has one Rate knob. When Sync is on, the same spot shows the note Division instead. In the modulation table, the amount is a horizontal fader with zero in the middle: right for +, left for −.
-- **Scan on the wave screen.** Drag the grips in the middle of the scan window's edges to set Range. When Position or Range is modulated, the window glows where it is right now; the dashed box and its grips stay where you set them, so they are easy to catch.
-- **Grainy glass** on the wave and LFO screens.
+## LFO Depth
+- Every LFO has a **Depth** knob next to Rate: how much of it reaches its targets, all its rows at once. Depth can be modulated and automated — put the modwheel (or another LFO) on it and the movement fades in and out. The LFO's little screen draws the curve as tall as Depth.
+- 100 % by default, so older projects and presets sound exactly as before.
 
-Knobs and faders are dragged like the old values (a fader's cap follows the mouse): up/down (or left/right), **Shift** for fine steps, mouse wheel, double-click to type, **Alt-click** to reset. Presets and automation from 1.1 work unchanged.
+## Modulation lights up
+- **Lamps instead of arcs.** When a setting is modulated, the dots of a knob's scale light up like little lamps, from where you set it to where the sound is right now. The dots are bigger, the edge lamp fades in smoothly, and the knob's pointer stays where you set it and glows.
+- **Envelope faders** do the same with the ticks beside the slot; the cap stays put and its line glows.
+- **Volume and Pan** have a row of lamps along the bottom of their windows. The middle one marks C for Pan and 0 dB for Volume.
+
+## Smoother
+- The wave screen now redraws in step with the display, and the modulated scan window glides instead of jumping. The glass over it is drawn once and reused, so the screen costs less.
+
+## Fixes
+- Lamps no longer blink as modulation passes through zero, and switch off at once when it stops.
 
 ## Install
-Download `Glimt-1.2.0-macOS.zip` or `Glimt-1.2.0-Windows.zip` below, unzip it and copy `Glimt.vst3`:
+Download `Glimt-1.3.0-macOS.zip` or `Glimt-1.3.0-Windows.zip` below, unzip it and copy `Glimt.vst3`:
 - macOS: `~/Library/Audio/Plug-Ins/VST3/`
 - Windows: `C:\Program Files\Common Files\VST3\`
 
